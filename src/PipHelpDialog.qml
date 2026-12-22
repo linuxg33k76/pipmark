@@ -34,6 +34,7 @@ Popup {
         { key: "Ctrl+Z / Shift+Z", desc: qsTr("Undo / Redo edit") },
         { key: "Ctrl+Shift+P", desc: qsTr("Cycle phosphor palette") },
         { key: "Ctrl+Shift+L", desc: qsTr("Toggle CRT scanlines") },
+        { key: "Ctrl+,",       desc: qsTr("Open system settings") },
         { key: "Ctrl+ / - / 0", desc: qsTr("Zoom text size") },
         { key: "F1 / Ctrl+?",  desc: qsTr("Show or hide this help") },
         { key: "Ctrl+Q",       desc: qsTr("Quit PipMark") }

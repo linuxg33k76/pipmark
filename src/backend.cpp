@@ -287,7 +287,11 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QOb
     m_statusTimer.setInterval(4500);
     connect(&m_statusTimer, &QTimer::timeout, this, &Backend::clearStatus);
 
+    m_autosaveTimer.setSingleShot(true);
+    connect(&m_autosaveTimer, &QTimer::timeout, this, &Backend::performAutosave);
+
     loadSettings();
+    m_autosaveTimer.setInterval(m_autosaveDelaySeconds * 1000);
     refreshPalette();
     loadSampleDocument();
 }
@@ -388,6 +392,69 @@ void Backend::setFontSize(int size) {
     saveSettings();
 }
 
+void Backend::setAutosaveEnabled(bool enabled) {
+    if (m_autosaveEnabled == enabled)
+        return;
+    m_autosaveEnabled = enabled;
+    emit settingsChanged();
+    saveSettings();
+    if (enabled) {
+        scheduleAutosave();
+        setStatus(tr("Autosave enabled (%1s)").arg(m_autosaveDelaySeconds));
+    } else {
+        m_autosaveTimer.stop();
+        setStatus(tr("Autosave disabled"));
+    }
+}
+
+void Backend::setAutosaveDelaySeconds(int seconds) {
+    seconds = qBound(1, seconds, 300);
+    if (m_autosaveDelaySeconds == seconds)
+        return;
+    m_autosaveDelaySeconds = seconds;
+    m_autosaveTimer.setInterval(m_autosaveDelaySeconds * 1000);
+    emit settingsChanged();
+    saveSettings();
+    if (m_autosaveTimer.isActive())
+        scheduleAutosave();
+    setStatus(tr("Autosave delay: %1s").arg(m_autosaveDelaySeconds));
+}
+
+void Backend::setAutosavePaused(bool paused) {
+    if (m_autosavePaused == paused)
+        return;
+    m_autosavePaused = paused;
+    if (paused)
+        m_autosaveTimer.stop();
+    else
+        scheduleAutosave();
+}
+
+void Backend::setPreviewWidth(int width) {
+    // Quantize to 20px steps so dragging the split divider stays smooth.
+    const int clamped = qMax(180, (width / 20) * 20);
+    if (m_previewWidth == clamped)
+        return;
+    m_previewWidth = clamped;
+    emit settingsChanged();
+    recomputePreview();
+}
+
+void Backend::scheduleAutosave() {
+    if (!m_autosaveEnabled || m_autosavePaused || m_filePath.isEmpty() || !modified()) {
+        m_autosaveTimer.stop();
+        return;
+    }
+    m_autosaveTimer.start(m_autosaveDelaySeconds * 1000);
+}
+
+void Backend::performAutosave() {
+    if (!m_autosaveEnabled || m_autosavePaused || m_filePath.isEmpty() || !modified())
+        return;
+    emit autosaveTriggered();
+    saveToPath(m_filePath, true);
+}
+
 void Backend::zoomIn() {
     setFontSize(m_fontSize + 1);
 }
@@ -418,6 +485,7 @@ void Backend::updateTextFromEditor(const QString &rawText) {
         m_lastModified = modified();
         emit modifiedChanged();
     }
+    scheduleAutosave();
 }
 
 void Backend::attachHighlighter(QObject *quickTextDocument) {
@@ -431,6 +499,7 @@ void Backend::attachHighlighter(QObject *quickTextDocument) {
 }
 
 void Backend::newDocument() {
+    m_autosaveTimer.stop();
     m_filePath.clear();
     m_text.clear();
     m_savedText.clear();
@@ -448,6 +517,7 @@ void Backend::newDocument() {
 }
 
 void Backend::loadSampleDocument() {
+    m_autosaveTimer.stop();
     m_filePath.clear();
     m_text = defaultSampleDocument();
     m_savedText = m_text;
@@ -477,6 +547,7 @@ bool Backend::openPath(const QString &path) {
     QString contents = QString::fromUtf8(file.readAll());
     contents.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     contents.replace(QChar('\r'), QChar('\n'));
+    m_autosaveTimer.stop();
     m_filePath = QFileInfo(path).absoluteFilePath();
     m_text = contents;
     m_savedText = contents;
@@ -514,7 +585,7 @@ void Backend::saveAs() {
     m_filePicker->saveFile(suggested);
 }
 
-bool Backend::saveToPath(const QString &path) {
+bool Backend::saveToPath(const QString &path, bool isAutoSave) {
     const QString absPath = QFileInfo(path).absoluteFilePath();
     QSaveFile file(absPath);
     file.setDirectWriteFallback(false);
@@ -531,17 +602,21 @@ bool Backend::saveToPath(const QString &path) {
         emit saveFailed(msg);
         return false;
     }
+    m_autosaveTimer.stop();
     const bool pathChanged = (m_filePath != absPath);
     m_filePath = absPath;
     m_savedText = m_text;
-    if (pathChanged)
+    if (pathChanged) {
         emit fileChanged();
+        recomputePreview();
+    }
     if (m_lastModified) {
         m_lastModified = false;
         emit modifiedChanged();
     }
-    setStatus(tr("Saved %1").arg(fileName()));
-    emit saveSucceeded();
+    setStatus(isAutoSave ? tr("Autosaved %1").arg(fileName()) : tr("Saved %1").arg(fileName()));
+    if (!isAutoSave)
+        emit saveSucceeded();
     return true;
 }
 
@@ -609,7 +684,8 @@ void Backend::recomputeStats() {
 }
 
 void Backend::recomputePreview() {
-    m_renderedHtml = MarkdownRenderer::render(m_text, m_palette, m_fontSize);
+    const QString baseDir = m_filePath.isEmpty() ? QString() : QFileInfo(m_filePath).absolutePath();
+    m_renderedHtml = MarkdownRenderer::render(m_text, m_palette, m_fontSize, baseDir, m_previewWidth);
     emit renderedHtmlChanged();
 }
 
@@ -804,6 +880,8 @@ void Backend::loadSettings() {
     m_scanlinesEnabled = settings.value(QStringLiteral("scanlines"), true).toBool();
     m_scrollSyncEnabled = settings.value(QStringLiteral("scrollSync"), true).toBool();
     m_fontSize = qBound(10, settings.value(QStringLiteral("fontSize"), 14).toInt(), 28);
+    m_autosaveEnabled = settings.value(QStringLiteral("autosaveEnabled"), true).toBool();
+    m_autosaveDelaySeconds = qBound(1, settings.value(QStringLiteral("autosaveDelaySeconds"), 5).toInt(), 300);
 }
 
 void Backend::saveSettings() {
@@ -815,6 +893,8 @@ void Backend::saveSettings() {
     settings.setValue(QStringLiteral("scanlines"), m_scanlinesEnabled);
     settings.setValue(QStringLiteral("scrollSync"), m_scrollSyncEnabled);
     settings.setValue(QStringLiteral("fontSize"), m_fontSize);
+    settings.setValue(QStringLiteral("autosaveEnabled"), m_autosaveEnabled);
+    settings.setValue(QStringLiteral("autosaveDelaySeconds"), m_autosaveDelaySeconds);
 }
 
 QString Backend::defaultSampleDocument() {

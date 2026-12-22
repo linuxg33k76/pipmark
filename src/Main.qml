@@ -192,6 +192,7 @@ ApplicationWindow {
     // Editor-safe keyboard shortcuts (Ctrl combinations + F1 so typing is never hijacked).
     Shortcut { sequence: "F1"; onActivated: helpDialog.opened ? helpDialog.close() : helpDialog.open() }
     Shortcut { sequence: "Ctrl+?"; onActivated: helpDialog.opened ? helpDialog.close() : helpDialog.open() }
+    Shortcut { sequence: "Ctrl+,"; onActivated: settingsDialog.opened ? settingsDialog.close() : settingsDialog.open() }
     Shortcut { sequence: "Ctrl+N"; onActivated: win.requestGuardedAction("new") }
     Shortcut { sequence: "Ctrl+O"; onActivated: win.requestGuardedAction("open") }
     Shortcut { sequence: "Ctrl+S"; onActivated: backend.save() }
@@ -200,7 +201,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+F"; onActivated: win.openFind() }
     Shortcut { sequence: "F3"; enabled: win.findOpen; onActivated: win.runFindNext() }
     Shortcut { sequence: "Shift+F3"; enabled: win.findOpen; onActivated: win.runFindPrev() }
-    Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !unsavedDialog.opened; onActivated: win.closeFind() }
+    Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !settingsDialog.opened && !unsavedDialog.opened; onActivated: win.closeFind() }
 
     Shortcut { sequence: "Ctrl+1"; onActivated: backend.viewMode = 0 }
     Shortcut { sequence: "Ctrl+2"; onActivated: backend.viewMode = 1 }
@@ -457,6 +458,19 @@ ApplicationWindow {
                                 cornerRadius: theme.radius
                                 fontFamily: win.monoFont
                                 onClicked: win.findOpen ? win.closeFind() : win.openFind()
+                            }
+
+                            PipButton {
+                                iconName: "settings"
+                                active: settingsDialog.opened
+                                toolTipText: qsTr("Settings (Ctrl+,)")
+                                fgColor: p.fg
+                                activeBg: p.fg
+                                activeFg: p.screenBg
+                                borderColor: p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: settingsDialog.open()
                             }
 
                             PipButton {
@@ -1051,6 +1065,10 @@ ApplicationWindow {
                                         backend.openExternalLink(link)
                                     }
 
+                                    onWidthChanged: {
+                                        backend.previewWidth = Math.max(180, Math.floor(width - 56))
+                                    }
+
                                     HoverHandler {
                                         cursorShape: previewText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
                                     }
@@ -1133,6 +1151,26 @@ ApplicationWindow {
                         // Live toggles on the right.
                         RowLayout {
                             spacing: 6
+
+                            Text {
+                                objectName: "autosaveFooterLabel"
+                                text: backend.autosaveEnabled
+                                      ? qsTr("AUTO:%1S").arg(backend.autosaveDelaySeconds)
+                                      : qsTr("AUTO:OFF")
+                                color: backend.autosaveEnabled ? p.fgBright : p.fgDim
+                                font.family: win.monoFont
+                                font.pixelSize: 10
+                                font.bold: true
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -3
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: settingsDialog.open()
+                                }
+                            }
+
+                            Text { text: "|"; color: p.border; font.family: win.monoFont; font.pixelSize: 10 }
 
                             Text {
                                 text: qsTr("SYNC")
@@ -1253,9 +1291,20 @@ ApplicationWindow {
         rightToLeft: win.rightToLeft
     }
 
+    // === SYSTEM SETTINGS OVERLAY ===
+    PipSettingsDialog {
+        id: settingsDialog
+        themeColors: win.p
+        fontFamily: win.monoFont
+        cornerRadius: theme.radius
+        rightToLeft: win.rightToLeft
+    }
+
     // === UNSAVED CHANGES GUARD ===
     PipUnsavedDialog {
         id: unsavedDialog
+        onOpened: backend.setAutosavePaused(true)
+        onClosed: backend.setAutosavePaused(false)
         themeColors: win.p
         fontFamily: win.monoFont
         cornerRadius: theme.radius

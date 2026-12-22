@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QFile>
+#include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -235,7 +236,7 @@ private slots:
         QVERIFY(html.contains("mark"));
         QVERIFY(html.contains("<code style="));
         QVERIFY(html.contains("href=\"https://example.com\""));
-        QVERIFY(html.contains("[IMG: img]"));
+        QVERIFY(html.contains("[IMG NOT FOUND: a.png]"));
         QVERIFY(!html.contains("<script>"));
         QVERIFY(html.contains("&lt;script&gt;"));
         QVERIFY(html.contains("[X]"));
@@ -453,6 +454,106 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
+    void autosaveSavesAfterDelayRespectsPauseAndToggle() {
+        QTemporaryDir dir;
+        Backend backend(nullptr, nullptr, false);
+
+        // Defaults: enabled with a 5-second delay.
+        QVERIFY(backend.autosaveEnabled());
+        QCOMPARE(backend.autosaveDelaySeconds(), 5);
+
+        // Clamps out-of-range delays cleanly.
+        backend.setAutosaveDelaySeconds(0);
+        QCOMPARE(backend.autosaveDelaySeconds(), 1);
+        backend.setAutosaveDelaySeconds(999);
+        QCOMPARE(backend.autosaveDelaySeconds(), 300);
+
+        // Use a 1-second delay for fast deterministic testing.
+        backend.setAutosaveDelaySeconds(1);
+
+        // Untitled documents never trigger autosave.
+        backend.newDocument();
+        backend.updateTextFromEditor("untitled draft");
+        QVERIFY(!backend.isAutosavePending());
+
+        // Open a real file and edit it.
+        const QString docPath = dir.filePath("auto.md");
+        QVERIFY(write(docPath, "initial"));
+        QVERIFY(backend.openPath(docPath));
+        backend.updateTextFromEditor("updated via autosave");
+        QVERIFY(backend.modified());
+        QVERIFY(backend.isAutosavePending());
+
+        // Pausing cancels the pending autosave until resumed.
+        backend.setAutosavePaused(true);
+        QVERIFY(!backend.isAutosavePending());
+        backend.setAutosavePaused(false);
+        QVERIFY(backend.isAutosavePending());
+
+        // Wait for autosave to commit atomically to disk.
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.modified(), 3000);
+        QFile disk(docPath);
+        QVERIFY(disk.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(disk.readAll()), QString("updated via autosave"));
+        QVERIFY(backend.statusMessage().contains("Autosaved"));
+
+        // Disabling autosave cancels any pending write.
+        backend.updateTextFromEditor("after disable");
+        QVERIFY(backend.isAutosavePending());
+        backend.setAutosaveEnabled(false);
+        QVERIFY(!backend.isAutosavePending());
+        QTest::qWait(1200);
+        QVERIFY(backend.modified());
+    }
+
+    void markdownRendererEmbedsPngJpgAndJpegImages() {
+        QTemporaryDir dir;
+        const QString pngPath = dir.filePath("shot.png");
+        const QString jpgPath = dir.filePath("my photo.jpg");
+        const QString jpegPath = dir.filePath("WIDE.JPEG");
+
+        QImage small(120, 60, QImage::Format_RGB32);
+        small.fill(Qt::green);
+        QVERIFY(small.save(pngPath, "PNG"));
+
+        QImage photo(160, 100, QImage::Format_RGB32);
+        photo.fill(Qt::yellow);
+        QVERIFY(photo.save(jpgPath, "JPG"));
+
+        QImage wide(1000, 500, QImage::Format_RGB32);
+        wide.fill(Qt::cyan);
+        QVERIFY(wide.save(jpegPath, "JPEG"));
+
+        const PipPalette p = Backend::paletteForId("green", nullptr);
+        const QString md = QStringLiteral(
+            "![PNG Shot](shot.png)\n\n"
+            "![Space Photo](<my photo.jpg>)\n\n"
+            "![Wide JPEG](WIDE.JPEG)\n\n"
+            "![Missing](nope.png)\n\n"
+            "![Remote](https://example.com/pic.png)\n\n"
+            "![Other](anim.gif)\n");
+        const QString html = MarkdownRenderer::render(md, p, 14, dir.path(), 400);
+
+        QVERIFY(html.contains("<img src=\"file://"));
+        QVERIFY(html.contains("shot.png"));
+        QVERIFY(html.contains("width=\"120\" height=\"60\""));
+        QVERIFY(html.contains("my%20photo.jpg"));
+        QVERIFY(html.contains("width=\"160\" height=\"100\""));
+        // 1000x500 constrained to maxImageWidth=400 scales proportionally to 400x200.
+        QVERIFY(html.contains("width=\"400\" height=\"200\""));
+        QVERIFY(html.contains("[IMG NOT FOUND: nope.png]"));
+        QVERIFY(html.contains("[REMOTE IMG: Remote]"));
+        QVERIFY(html.contains("[IMG: Other]"));
+
+        // Backend resolves relative images from the opened document's directory.
+        const QString docPath = dir.filePath("doc.md");
+        QVERIFY(write(docPath, "![Demo](shot.png)\n"));
+        Backend backend(nullptr, nullptr, false);
+        QVERIFY(backend.openPath(docPath));
+        QVERIFY(backend.renderedHtml().contains("<img src=\"file://"));
+        QVERIFY(backend.renderedHtml().contains("shot.png"));
+    }
+
     void windowSplitViewIconMenuAndShortcutsWork() {
         QTemporaryDir dir;
         Translator translator(dir.path() + "/language");
@@ -535,6 +636,31 @@ private slots:
         QTRY_VERIFY(help->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
+
+        // Settings dialog opens on Ctrl+, shows default 5s autosave, and updates live.
+        auto *autoLabel = item(window->contentItem(), "autosaveFooterLabel");
+        QVERIFY(autoLabel);
+        QCOMPARE(autoLabel->property("text").toString(), QString("AUTO:5S"));
+        auto *settings = window->findChild<QObject *>("settingsDialog");
+        QVERIFY(settings);
+        QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
+        QTRY_VERIFY(settings->property("opened").toBool());
+        auto *settingsContent = settings->property("contentItem").value<QQuickItem *>();
+        QVERIFY(settingsContent);
+        auto *preset10 = item(settingsContent, "autosavePreset_10");
+        QVERIFY(preset10);
+        const QPointF p10 = preset10->mapToScene(QPointF(preset10->width() / 2, preset10->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, p10.toPoint());
+        QTRY_COMPARE(backend.autosaveDelaySeconds(), 10);
+        QCOMPARE(autoLabel->property("text").toString(), QString("AUTO:10S"));
+        auto *toggleBtn = item(settingsContent, "autosaveToggleButton");
+        QVERIFY(toggleBtn);
+        const QPointF tp = toggleBtn->mapToScene(QPointF(toggleBtn->width() / 2, toggleBtn->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, tp.toPoint());
+        QTRY_VERIFY(!backend.autosaveEnabled());
+        QCOMPARE(autoLabel->property("text").toString(), QString("AUTO:OFF"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!settings->property("visible").toBool());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

@@ -27,5 +27,8 @@ struct PipPalette {
 // TextEdit RichText engine.
 class MarkdownRenderer {
 public:
-    static QString render(const QString &markdown, const PipPalette &palette, int fontSize = 14);
+    // baseDir resolves relative local image paths (.png/.jpg/.jpeg). maxImageWidth
+    // constrains embedded image width so large photos fit inside the preview pane.
+    static QString render(const QString &markdown, const PipPalette &palette, int fontSize = 14,
+                          const QString &baseDir = {}, int maxImageWidth = 520);
 };

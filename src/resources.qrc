@@ -6,6 +6,7 @@
         <file alias="PipScanlines.qml">PipScanlines.qml</file>
         <file alias="MarkdownIconMenu.qml">MarkdownIconMenu.qml</file>
         <file alias="PipHelpDialog.qml">PipHelpDialog.qml</file>
+        <file alias="PipSettingsDialog.qml">PipSettingsDialog.qml</file>
         <file alias="PipUnsavedDialog.qml">PipUnsavedDialog.qml</file>
         <file alias="pipmark.svg">../share/pipmark.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>

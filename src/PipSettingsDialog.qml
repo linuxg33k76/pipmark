@@ -1,0 +1,380 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// Pip-Boy styled system settings overlay (Ctrl+,) for autosave delay and
+// editor/CRT preferences.
+Popup {
+    id: root
+    objectName: "settingsDialog"
+    modal: true
+    focus: true
+    padding: 0
+    anchors.centerIn: Overlay.overlay
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    Overlay.modal: Rectangle {
+        color: Qt.rgba(0, 0, 0, 0.72)
+    }
+
+    required property var themeColors
+    property string fontFamily: "monospace"
+    property int cornerRadius: 0
+    property bool rightToLeft: false
+
+    readonly property var delayPresets: [3, 5, 10, 30, 60]
+
+    function applyDelayText() {
+        const parsed = parseInt(delayInput.text, 10)
+        if (!isNaN(parsed))
+            backend.autosaveDelaySeconds = parsed
+        delayInput.text = String(backend.autosaveDelaySeconds)
+    }
+
+    onOpened: {
+        delayInput.text = String(backend.autosaveDelaySeconds)
+        delayInput.forceActiveFocus()
+        delayInput.selectAll()
+    }
+
+    Connections {
+        target: backend
+        function onSettingsChanged() {
+            if (!delayInput.activeFocus)
+                delayInput.text = String(backend.autosaveDelaySeconds)
+        }
+    }
+
+    background: Rectangle {
+        color: root.themeColors.surfaceBg
+        border.color: root.themeColors.borderBright
+        border.width: 2
+        radius: Math.min(4, root.cornerRadius)
+    }
+
+    contentItem: Item {
+        implicitWidth: 440
+        implicitHeight: layout.implicitHeight
+        LayoutMirroring.enabled: root.rightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        ColumnLayout {
+            id: layout
+            anchors.fill: parent
+            anchors.margins: 1
+            spacing: 0
+
+            // Header strip.
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 30
+                color: root.themeColors.fg
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+
+                    Text {
+                        text: qsTr("[ PIP-MARK 3000 // SYSTEM CONFIG ]")
+                        color: root.themeColors.screenBg
+                        font.family: root.fontFamily
+                        font.pixelSize: 12
+                        font.bold: true
+                        font.letterSpacing: 1
+                        Layout.fillWidth: true
+                    }
+
+                    Text {
+                        text: qsTr("ESC TO CLOSE")
+                        color: root.themeColors.screenBg
+                        font.family: root.fontFamily
+                        font.pixelSize: 10
+                        font.bold: true
+                        opacity: 0.8
+                    }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.margins: 16
+                spacing: 12
+
+                // --- Autosave section ---
+                Text {
+                    text: qsTr("AUTOSAVE")
+                    color: root.themeColors.accent
+                    font.family: root.fontFamily
+                    font.pixelSize: 11
+                    font.bold: true
+                    font.letterSpacing: 1.2
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Enable automatic saving for open files")
+                        color: root.themeColors.fg
+                        font.family: root.fontFamily
+                        font.pixelSize: 11
+                        wrapMode: Text.Wrap
+                    }
+
+                    PipButton {
+                        objectName: "autosaveToggleButton"
+                        text: backend.autosaveEnabled ? qsTr("ON") : qsTr("OFF")
+                        active: backend.autosaveEnabled
+                        fgColor: root.themeColors.fg
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.borderBright
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: backend.autosaveEnabled = !backend.autosaveEnabled
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    opacity: backend.autosaveEnabled ? 1.0 : 0.45
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Autosave delay (seconds)")
+                        color: root.themeColors.fg
+                        font.family: root.fontFamily
+                        font.pixelSize: 11
+                        wrapMode: Text.Wrap
+                    }
+
+                    PipButton {
+                        text: "−"
+                        fgColor: root.themeColors.fgBright
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.border
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: {
+                            backend.autosaveDelaySeconds = backend.autosaveDelaySeconds - 1
+                            delayInput.text = String(backend.autosaveDelaySeconds)
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: 58
+                        Layout.preferredHeight: 26
+                        color: root.themeColors.screenBg
+                        border.color: delayInput.activeFocus ? root.themeColors.borderBright : root.themeColors.border
+                        border.width: 1
+
+                        TextInput {
+                            id: delayInput
+                            objectName: "autosaveDelayInput"
+                            anchors.fill: parent
+                            horizontalAlignment: TextInput.AlignHCenter
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: root.themeColors.fgBright
+                            selectionColor: root.themeColors.selectionBg
+                            selectedTextColor: root.themeColors.fgBright
+                            font.family: root.fontFamily
+                            font.pixelSize: 12
+                            font.bold: true
+                            validator: IntValidator { bottom: 1; top: 300 }
+                            onEditingFinished: root.applyDelayText()
+                            Keys.onReturnPressed: root.applyDelayText()
+                        }
+                    }
+
+                    PipButton {
+                        text: "+"
+                        fgColor: root.themeColors.fgBright
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.border
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: {
+                            backend.autosaveDelaySeconds = backend.autosaveDelaySeconds + 1
+                            delayInput.text = String(backend.autosaveDelaySeconds)
+                        }
+                    }
+                }
+
+                // Quick preset delay chips.
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    opacity: backend.autosaveEnabled ? 1.0 : 0.45
+
+                    Text {
+                        text: qsTr("PRESETS:")
+                        color: root.themeColors.fgDim
+                        font.family: root.fontFamily
+                        font.pixelSize: 10
+                        Layout.fillWidth: true
+                    }
+
+                    Repeater {
+                        model: root.delayPresets
+                        delegate: PipButton {
+                            required property int modelData
+                            objectName: "autosavePreset_" + modelData
+                            text: "%1s".arg(modelData)
+                            active: backend.autosaveDelaySeconds === modelData
+                            fgColor: root.themeColors.fg
+                            bgColor: root.themeColors.screenBg
+                            activeBg: root.themeColors.accent
+                            activeFg: root.themeColors.accentFg
+                            borderColor: root.themeColors.border
+                            cornerRadius: root.cornerRadius
+                            fontFamily: root.fontFamily
+                            onClicked: {
+                                backend.autosaveDelaySeconds = modelData
+                                delayInput.text = String(modelData)
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Saves automatically after you pause typing (files with a saved path only).")
+                    color: root.themeColors.fgDim
+                    font.family: root.fontFamily
+                    font.pixelSize: 10
+                    wrapMode: Text.Wrap
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    color: root.themeColors.border
+                }
+
+                // --- Display section ---
+                Text {
+                    text: qsTr("TERMINAL DISPLAY")
+                    color: root.themeColors.accent
+                    font.family: root.fontFamily
+                    font.pixelSize: 11
+                    font.bold: true
+                    font.letterSpacing: 1.2
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Phosphor palette")
+                        color: root.themeColors.fg
+                        font.family: root.fontFamily
+                        font.pixelSize: 11
+                    }
+
+                    PipButton {
+                        text: backend.paletteLabel
+                        fgColor: root.themeColors.fgBright
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.borderBright
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: backend.cyclePalette()
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("CRT scanline overlay")
+                        color: root.themeColors.fg
+                        font.family: root.fontFamily
+                        font.pixelSize: 11
+                    }
+
+                    PipButton {
+                        text: backend.scanlinesEnabled ? qsTr("ON") : qsTr("OFF")
+                        active: backend.scanlinesEnabled
+                        fgColor: root.themeColors.fg
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.borderBright
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: backend.scanlinesEnabled = !backend.scanlinesEnabled
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Split view scroll sync")
+                        color: root.themeColors.fg
+                        font.family: root.fontFamily
+                        font.pixelSize: 11
+                    }
+
+                    PipButton {
+                        text: backend.scrollSyncEnabled ? qsTr("ON") : qsTr("OFF")
+                        active: backend.scrollSyncEnabled
+                        fgColor: root.themeColors.fg
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.borderBright
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: backend.scrollSyncEnabled = !backend.scrollSyncEnabled
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    Layout.topMargin: 2
+                    color: root.themeColors.border
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 2
+
+                    Item { Layout.fillWidth: true }
+
+                    PipButton {
+                        text: qsTr("CLOSE")
+                        fgColor: root.themeColors.fgBright
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.borderBright
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: {
+                            root.applyDelayText()
+                            root.close()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

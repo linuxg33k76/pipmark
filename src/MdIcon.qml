@@ -349,6 +349,19 @@ Item {
                 ctx.textBaseline = "middle"
                 ctx.fillText("?", 12, 12.6)
                 break
+            case "settings":
+                ctx.beginPath()
+                ctx.arc(12, 12, 3.2, 0, Math.PI * 2)
+                ctx.stroke()
+                ctx.beginPath()
+                ctx.arc(12, 12, 6.2, 0, Math.PI * 2)
+                ctx.stroke()
+                for (let i = 0; i < 8; ++i) {
+                    const a = i * Math.PI / 4
+                    line(12 + Math.cos(a) * 6.2, 12 + Math.sin(a) * 6.2,
+                         12 + Math.cos(a) * 9.2, 12 + Math.sin(a) * 9.2)
+                }
+                break
             }
 
             ctx.restore()

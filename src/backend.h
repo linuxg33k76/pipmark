@@ -34,6 +34,9 @@ class Backend : public QObject {
     Q_PROPERTY(bool scanlinesEnabled READ scanlinesEnabled WRITE setScanlinesEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool scrollSyncEnabled READ scrollSyncEnabled WRITE setScrollSyncEnabled NOTIFY settingsChanged)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY settingsChanged)
+    Q_PROPERTY(bool autosaveEnabled READ autosaveEnabled WRITE setAutosaveEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(int autosaveDelaySeconds READ autosaveDelaySeconds WRITE setAutosaveDelaySeconds NOTIFY settingsChanged)
+    Q_PROPERTY(int previewWidth READ previewWidth WRITE setPreviewWidth NOTIFY settingsChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
     Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
     Q_PROPERTY(int matchCount READ matchCount NOTIFY findChanged)
@@ -69,6 +72,10 @@ public:
     bool scanlinesEnabled() const { return m_scanlinesEnabled; }
     bool scrollSyncEnabled() const { return m_scrollSyncEnabled; }
     int fontSize() const { return m_fontSize; }
+    bool autosaveEnabled() const { return m_autosaveEnabled; }
+    int autosaveDelaySeconds() const { return m_autosaveDelaySeconds; }
+    int previewWidth() const { return m_previewWidth; }
+    bool isAutosavePending() const { return m_autosaveTimer.isActive(); }
     QString statusMessage() const { return m_statusMessage; }
     bool statusIsError() const { return m_statusIsError; }
     int matchCount() const { return m_matches.size(); }
@@ -84,6 +91,13 @@ public:
     void setScanlinesEnabled(bool enabled);
     void setScrollSyncEnabled(bool enabled);
     void setFontSize(int size);
+    void setAutosaveEnabled(bool enabled);
+    void setAutosaveDelaySeconds(int seconds);
+    void setPreviewWidth(int width);
+
+    // Pauses/resumes pending autosave while a confirmation dialog is open so
+    // automatic writes never race against the user's choice.
+    Q_INVOKABLE void setAutosavePaused(bool paused);
 
     // Invoked by QML to keep the backend text synchronized with raw TextEdit text
     // without losing non-breaking spaces or mangling line separators.
@@ -99,7 +113,7 @@ public:
     Q_INVOKABLE bool openPath(const QString &path);
     Q_INVOKABLE void save();
     Q_INVOKABLE void saveAs();
-    Q_INVOKABLE bool saveToPath(const QString &path);
+    Q_INVOKABLE bool saveToPath(const QString &path, bool isAutoSave = false);
     Q_INVOKABLE void openExternalLink(const QString &urlString);
     Q_INVOKABLE void clearStatus();
     Q_INVOKABLE void loadSampleDocument();
@@ -135,8 +149,11 @@ signals:
     void findChanged();
     void saveSucceeded();
     void saveFailed(const QString &message);
+    void autosaveTriggered();
 
 private:
+    void scheduleAutosave();
+    void performAutosave();
     void refreshPalette();
     void recomputeStats();
     void recomputePreview();
@@ -168,6 +185,11 @@ private:
     bool m_scanlinesEnabled = true;
     bool m_scrollSyncEnabled = true;
     int m_fontSize = 14;
+    bool m_autosaveEnabled = true;
+    int m_autosaveDelaySeconds = 5;
+    bool m_autosavePaused = false;
+    int m_previewWidth = 520;
+    QTimer m_autosaveTimer;
 
     QString m_statusMessage;
     bool m_statusIsError = false;
