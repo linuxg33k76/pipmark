@@ -20,9 +20,13 @@ Popup {
     property bool canRedo: false
     property bool hasSelection: false
     property bool rightToLeft: false
+    property var activeIssue: ({ found: false })
 
     signal formatTriggered(string action)
     signal editTriggered(string action)
+    signal suggestionTriggered(int start, int end, string replacement)
+    signal addToDictionaryTriggered(string word)
+    signal ignoreWordTriggered(string word)
 
     property string hoveredLabel: qsTr("SELECT MARKDOWN ACTION")
     property string hoveredSyntax: ""
@@ -122,6 +126,136 @@ Popup {
                         font.pixelSize: 9
                         font.bold: true
                         opacity: 0.78
+                    }
+                }
+            }
+
+            // Contextual Spelling / Grammar Quick-Fix section (only shown when
+            // right-clicking directly on a flagged word or phrase).
+            Rectangle {
+                id: proofSection
+                objectName: "contextProofSection"
+                visible: Boolean(root.activeIssue && root.activeIssue.found)
+                Layout.fillWidth: true
+                Layout.preferredHeight: proofCol.implicitHeight + 12
+                color: root.themeColors.codeBg
+
+                readonly property bool isSpell: Boolean(root.activeIssue && root.activeIssue.kind === "spelling")
+                readonly property color badgeColor: isSpell
+                    ? (root.themeColors.light ? "#D62828" : "#FF5C5C")
+                    : root.themeColors.accent
+
+                Rectangle {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: 1
+                    color: root.themeColors.borderBright
+                }
+
+                ColumnLayout {
+                    id: proofCol
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    spacing: 6
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Text {
+                            text: proofSection.isSpell ? qsTr("[ SPELL ]") : qsTr("[ GRAMMAR ]")
+                            color: proofSection.badgeColor
+                            font.family: root.fontFamily
+                            font.pixelSize: 9
+                            font.bold: true
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.activeIssue && root.activeIssue.found ? root.activeIssue.message : ""
+                            color: root.themeColors.fgBright
+                            font.family: root.fontFamily
+                            font.pixelSize: 10
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        Repeater {
+                            model: root.activeIssue && root.activeIssue.found
+                                   ? (root.activeIssue.suggestions || []).slice(0, 4)
+                                   : []
+                            delegate: PipButton {
+                                required property string modelData
+                                objectName: "proofSuggestion_" + modelData
+                                text: modelData
+                                implicitHeight: 22
+                                fgColor: root.themeColors.fgBright
+                                bgColor: root.themeColors.screenBg
+                                activeBg: root.themeColors.fg
+                                activeFg: root.themeColors.screenBg
+                                borderColor: root.themeColors.borderBright
+                                cornerRadius: root.cornerRadius
+                                fontFamily: root.fontFamily
+                                fontSize: 10
+                                onClicked: {
+                                    const s = root.activeIssue.start
+                                    const e = root.activeIssue.end
+                                    root.close()
+                                    root.suggestionTriggered(s, e, modelData)
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        visible: proofSection.isSpell
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        PipButton {
+                            objectName: "contextAddToDictButton"
+                            text: qsTr("+ DICTIONARY")
+                            implicitHeight: 22
+                            fgColor: root.themeColors.accent
+                            bgColor: root.themeColors.screenBg
+                            activeBg: root.themeColors.accent
+                            activeFg: root.themeColors.accentFg
+                            borderColor: root.themeColors.accent
+                            cornerRadius: root.cornerRadius
+                            fontFamily: root.fontFamily
+                            fontSize: 9
+                            onClicked: {
+                                const w = root.activeIssue.word
+                                root.close()
+                                root.addToDictionaryTriggered(w)
+                            }
+                        }
+
+                        PipButton {
+                            objectName: "contextIgnoreWordButton"
+                            text: qsTr("IGNORE")
+                            implicitHeight: 22
+                            fgColor: root.themeColors.fg
+                            bgColor: root.themeColors.screenBg
+                            activeBg: root.themeColors.fg
+                            activeFg: root.themeColors.screenBg
+                            borderColor: root.themeColors.border
+                            cornerRadius: root.cornerRadius
+                            fontFamily: root.fontFamily
+                            fontSize: 9
+                            onClicked: {
+                                const w = root.activeIssue.word
+                                root.close()
+                                root.ignoreWordTriggered(w)
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
                     }
                 }
             }

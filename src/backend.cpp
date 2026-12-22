@@ -12,6 +12,7 @@
 #include "filepicker.h"
 #include "markdownhighlighter.h"
 #include "portalfilepicker.h"
+#include "proofreader.h"
 #include "theme.h"
 
 namespace {
@@ -256,13 +257,17 @@ QVariantMap toggleLinePrefix(const QString &text, int selStart, int selEnd,
 
 } // namespace
 
-Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QObject *parent)
+Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QObject *parent,
+                 Proofreader *proofreader)
     : QObject(parent)
     , m_theme(theme)
     , m_filePicker(filePicker)
+    , m_proofreader(proofreader)
     , m_persistSettings(persistSettings) {
     if (!m_filePicker)
         m_filePicker = new PortalFilePicker(this);
+    if (!m_proofreader)
+        m_proofreader = new Proofreader({}, {}, this);
 
     connect(m_filePicker, &FilePicker::openSelected, this, [this](const QUrl &url) {
         if (url.isLocalFile())
@@ -291,6 +296,16 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QOb
     connect(&m_autosaveTimer, &QTimer::timeout, this, &Backend::performAutosave);
 
     loadSettings();
+    m_proofreader->setSpellCheckEnabled(m_spellCheckEnabled);
+    m_proofreader->setGrammarCheckEnabled(m_grammarCheckEnabled);
+    connect(m_proofreader, &Proofreader::issuesChanged, this, [this] {
+        if (m_highlighter)
+            m_highlighter->setProofIssues(m_proofreader->issues());
+        emit proofChanged();
+    });
+    connect(m_proofreader, &Proofreader::userDictionaryChanged, this, &Backend::dictionaryChanged);
+    connect(m_proofreader, &Proofreader::statusNotice, this, &Backend::setStatus);
+
     m_autosaveTimer.setInterval(m_autosaveDelaySeconds * 1000);
     refreshPalette();
     loadSampleDocument();
@@ -428,6 +443,8 @@ void Backend::setAutosavePaused(bool paused) {
         m_autosaveTimer.stop();
     else
         scheduleAutosave();
+    if (m_proofreader)
+        m_proofreader->scheduleCheck(m_text);
 }
 
 void Backend::setPreviewWidth(int width) {
@@ -438,6 +455,86 @@ void Backend::setPreviewWidth(int width) {
     m_previewWidth = clamped;
     emit settingsChanged();
     recomputePreview();
+}
+
+bool Backend::hunspellAvailable() const {
+    return m_proofreader && m_proofreader->hunspellAvailable();
+}
+
+QString Backend::dictionaryError() const {
+    return m_proofreader ? m_proofreader->dictionaryError() : QString();
+}
+
+QVariantList Backend::proofIssues() const {
+    return m_proofreader ? m_proofreader->issuesAsVariantList() : QVariantList();
+}
+
+int Backend::proofIssueCount() const {
+    return m_proofreader ? m_proofreader->issues().size() : 0;
+}
+
+int Backend::spellingIssueCount() const {
+    return m_proofreader ? m_proofreader->spellingIssueCount() : 0;
+}
+
+int Backend::grammarIssueCount() const {
+    return m_proofreader ? m_proofreader->grammarIssueCount() : 0;
+}
+
+QStringList Backend::userDictionary() const {
+    return m_proofreader ? m_proofreader->userDictionary() : QStringList();
+}
+
+int Backend::userDictionaryCount() const {
+    return m_proofreader ? m_proofreader->userDictionary().size() : 0;
+}
+
+QString Backend::userDictionaryPath() const {
+    return m_proofreader ? m_proofreader->userDictionaryPath() : QString();
+}
+
+void Backend::setSpellCheckEnabled(bool enabled) {
+    if (m_spellCheckEnabled == enabled)
+        return;
+    m_spellCheckEnabled = enabled;
+    emit settingsChanged();
+    saveSettings();
+    if (m_proofreader)
+        m_proofreader->setSpellCheckEnabled(enabled);
+    setStatus(enabled ? tr("Spell check enabled") : tr("Spell check disabled"));
+}
+
+void Backend::setGrammarCheckEnabled(bool enabled) {
+    if (m_grammarCheckEnabled == enabled)
+        return;
+    m_grammarCheckEnabled = enabled;
+    emit settingsChanged();
+    saveSettings();
+    if (m_proofreader)
+        m_proofreader->setGrammarCheckEnabled(enabled);
+    setStatus(enabled ? tr("Grammar check enabled") : tr("Grammar check disabled"));
+}
+
+QVariantMap Backend::proofIssueAt(int pos) const {
+    return m_proofreader ? m_proofreader->issueAtPosition(pos) : QVariantMap{{QStringLiteral("found"), false}};
+}
+
+bool Backend::addWordToDictionary(const QString &word) {
+    return m_proofreader ? m_proofreader->addWord(word) : false;
+}
+
+bool Backend::removeWordFromDictionary(const QString &word) {
+    return m_proofreader ? m_proofreader->removeWord(word) : false;
+}
+
+void Backend::ignoreWordForSession(const QString &word) {
+    if (m_proofreader)
+        m_proofreader->ignoreForSession(word);
+}
+
+void Backend::checkProofreadingNow() {
+    if (m_proofreader)
+        m_proofreader->checkNow(m_text);
 }
 
 void Backend::scheduleAutosave() {
@@ -486,6 +583,8 @@ void Backend::updateTextFromEditor(const QString &rawText) {
         emit modifiedChanged();
     }
     scheduleAutosave();
+    if (m_proofreader)
+        m_proofreader->scheduleCheck(m_text);
 }
 
 void Backend::attachHighlighter(QObject *quickTextDocument) {
@@ -496,6 +595,8 @@ void Backend::attachHighlighter(QObject *quickTextDocument) {
         m_highlighter->deleteLater();
     m_highlighter = new MarkdownHighlighter(qtd->textDocument());
     m_highlighter->setPalette(m_palette);
+    if (m_proofreader)
+        m_highlighter->setProofIssues(m_proofreader->issues());
 }
 
 void Backend::newDocument() {
@@ -513,6 +614,8 @@ void Backend::newDocument() {
     emit cursorChanged();
     recomputeStats();
     recomputePreview();
+    if (m_proofreader)
+        m_proofreader->checkNow(m_text);
     setStatus(tr("New holotape initialized"));
 }
 
@@ -531,6 +634,8 @@ void Backend::loadSampleDocument() {
     emit cursorChanged();
     recomputeStats();
     recomputePreview();
+    if (m_proofreader)
+        m_proofreader->checkNow(m_text);
 }
 
 void Backend::requestOpen() {
@@ -561,6 +666,8 @@ bool Backend::openPath(const QString &path) {
     emit cursorChanged();
     recomputeStats();
     recomputePreview();
+    if (m_proofreader)
+        m_proofreader->checkNow(m_text);
     setStatus(tr("Loaded %1").arg(fileName()));
     return true;
 }
@@ -882,6 +989,8 @@ void Backend::loadSettings() {
     m_fontSize = qBound(10, settings.value(QStringLiteral("fontSize"), 14).toInt(), 28);
     m_autosaveEnabled = settings.value(QStringLiteral("autosaveEnabled"), true).toBool();
     m_autosaveDelaySeconds = qBound(1, settings.value(QStringLiteral("autosaveDelaySeconds"), 5).toInt(), 300);
+    m_spellCheckEnabled = settings.value(QStringLiteral("spellCheckEnabled"), true).toBool();
+    m_grammarCheckEnabled = settings.value(QStringLiteral("grammarCheckEnabled"), true).toBool();
 }
 
 void Backend::saveSettings() {
@@ -895,6 +1004,8 @@ void Backend::saveSettings() {
     settings.setValue(QStringLiteral("fontSize"), m_fontSize);
     settings.setValue(QStringLiteral("autosaveEnabled"), m_autosaveEnabled);
     settings.setValue(QStringLiteral("autosaveDelaySeconds"), m_autosaveDelaySeconds);
+    settings.setValue(QStringLiteral("spellCheckEnabled"), m_spellCheckEnabled);
+    settings.setValue(QStringLiteral("grammarCheckEnabled"), m_grammarCheckEnabled);
 }
 
 QString Backend::defaultSampleDocument() {

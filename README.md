@@ -10,6 +10,7 @@ A Fallout Pip-Boy styled Markdown text editor with a live split view and a right
 - **Right-Click Icon Menu (`[ MD TOOLKIT ]`)**: Right-click anywhere in the editor (or press `Ctrl+Shift+M` / click `MD +`) to open a compact vector icon palette for all 18 Markdown options (`H1`, `H2`, `H3`, Bold, Italic, Strikethrough, Highlight, Inline Code, Blockquote, Bullet List, Numbered List, Task Checklist, Code Block, Horizontal Rule, Link, Image, Table, Footnote) plus 6 edit icons (Undo, Redo, Cut, Copy, Paste, Select All), complete with a live hover readout showing name, syntax, and shortcut.
 - **Live Split View**: Draggable divider between the syntax-highlighted Markdown source editor (with wrap-aware line numbers) and the live styled RichText preview, with proportional scroll sync and inline rendering for local `.png`, `.jpg`, and `.jpeg` images.
 - **Autosave & Settings**: Automatic debounced saving for open files with a customizable delay in seconds (defaults to 5s), configurable in System Settings (`Ctrl+,`) or from the `AUTO:5S` footer toggle.
+- **Spell Check, Grammar Check & User Dictionary**: Markdown-aware proofreading (skips code blocks, inline code, URLs, and link targets) using async Hunspell spell checking plus instant grammar rules (repeated words, `a`/`an` mismatch, sentence capitalization, lowercase `i`, spacing/punctuation, and common confusion pairs). Right-click flagged words for quick-fix suggestions, **Ignore**, or **+ Dictionary**; inspect everything in the Proofread Panel (`Ctrl+Shift+G`) and manage saved custom words in the User Dictionary (`Ctrl+Shift+D`).
 - **Safe File Handling**: Native `xdg-desktop-portal` Open/Save dialogs, atomic saves via `QSaveFile`, raw-text preservation, and unsaved-changes confirmation.
 - **Find Bar**: Case-sensitive/insensitive search with live match count and next/previous wrapping.
 - **Localized**: Follows the Omarchy language live (English and Danish included, RTL mirroring supported).
@@ -31,7 +32,9 @@ A Fallout Pip-Boy styled Markdown text editor with a live split view and a right
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
 | `Ctrl+Shift+P` | Cycle phosphor palette |
 | `Ctrl+Shift+L` | Toggle CRT scanlines |
-| `Ctrl+,` | Open system settings (autosave delay, display) |
+| `Ctrl+,` | Open system settings (autosave delay, proofreading, display) |
+| `Ctrl+Shift+G` | Toggle spell & grammar proofread panel |
+| `Ctrl+Shift+D` | Open user dictionary manager |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom text size / reset |
 | `F1` / `Ctrl+?` | Show or hide help overlay |
 | `Ctrl+Q` | Quit |

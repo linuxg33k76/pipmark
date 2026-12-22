@@ -31,6 +31,7 @@ ApplicationWindow {
     property bool loadingEditorText: false
     property bool findOpen: false
     property bool findCaseSensitive: false
+    property bool proofPanelOpen: false
 
     function syncEditorFromBackend() {
         loadingEditorText = true
@@ -74,9 +75,19 @@ ApplicationWindow {
         }
     }
 
+    function applyProofFix(start, end, replacement) {
+        editor.forceActiveFocus()
+        editor.remove(start, end)
+        editor.insert(start, replacement)
+        editor.cursorPosition = start + replacement.length
+        updateCursorStats()
+        backend.checkProofreadingNow()
+    }
+
     function openContextMenuAtCursor() {
-        var rect = editor.positionToRectangle(editor.cursorPosition)
-        var pt = editor.mapToItem(win.contentItem, rect.x, rect.y + rect.height + 4)
+        const rect = editor.positionToRectangle(editor.cursorPosition)
+        const pt = editor.mapToItem(win.contentItem, rect.x, rect.y + rect.height + 4)
+        contextMenu.activeIssue = backend.proofIssueAt(editor.cursorPosition)
         contextMenu.openAt(pt.x, pt.y, win.width, win.height)
     }
 
@@ -193,6 +204,8 @@ ApplicationWindow {
     Shortcut { sequence: "F1"; onActivated: helpDialog.opened ? helpDialog.close() : helpDialog.open() }
     Shortcut { sequence: "Ctrl+?"; onActivated: helpDialog.opened ? helpDialog.close() : helpDialog.open() }
     Shortcut { sequence: "Ctrl+,"; onActivated: settingsDialog.opened ? settingsDialog.close() : settingsDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+G"; onActivated: win.proofPanelOpen = !win.proofPanelOpen }
+    Shortcut { sequence: "Ctrl+Shift+D"; onActivated: dictionaryDialog.opened ? dictionaryDialog.close() : dictionaryDialog.open() }
     Shortcut { sequence: "Ctrl+N"; onActivated: win.requestGuardedAction("new") }
     Shortcut { sequence: "Ctrl+O"; onActivated: win.requestGuardedAction("open") }
     Shortcut { sequence: "Ctrl+S"; onActivated: backend.save() }
@@ -201,7 +214,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+F"; onActivated: win.openFind() }
     Shortcut { sequence: "F3"; enabled: win.findOpen; onActivated: win.runFindNext() }
     Shortcut { sequence: "Shift+F3"; enabled: win.findOpen; onActivated: win.runFindPrev() }
-    Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !settingsDialog.opened && !unsavedDialog.opened; onActivated: win.closeFind() }
+    Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !settingsDialog.opened && !dictionaryDialog.opened && !unsavedDialog.opened; onActivated: win.closeFind() }
 
     Shortcut { sequence: "Ctrl+1"; onActivated: backend.viewMode = 0 }
     Shortcut { sequence: "Ctrl+2"; onActivated: backend.viewMode = 1 }
@@ -886,7 +899,9 @@ ApplicationWindow {
                                         TapHandler {
                                             acceptedButtons: Qt.RightButton
                                             onTapped: function(eventPoint) {
-                                                var pt = editor.mapToItem(win.contentItem, eventPoint.position.x, eventPoint.position.y)
+                                                const textPos = editor.positionAt(eventPoint.position.x, eventPoint.position.y)
+                                                contextMenu.activeIssue = backend.proofIssueAt(textPos)
+                                                const pt = editor.mapToItem(win.contentItem, eventPoint.position.x, eventPoint.position.y)
                                                 contextMenu.openAt(pt.x, pt.y, win.width, win.height)
                                             }
                                         }
@@ -1078,6 +1093,31 @@ ApplicationWindow {
                     }
                 }
 
+                // === COLLAPSIBLE SPELL & GRAMMAR PANEL ===
+                ProofreadPanel {
+                    visible: win.proofPanelOpen
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 168
+                    themeColors: win.p
+                    fontFamily: win.monoFont
+                    cornerRadius: theme.radius
+                    onJumpToIssue: function(start, end) {
+                        if (backend.viewMode === 2)
+                            backend.viewMode = 1
+                        editor.forceActiveFocus()
+                        editor.select(start, end)
+                        win.scrollCursorIntoView()
+                    }
+                    onApplySuggestion: function(start, end, replacement) {
+                        win.applyProofFix(start, end, replacement)
+                    }
+                    onOpenDictionary: dictionaryDialog.open()
+                    onCloseRequested: {
+                        win.proofPanelOpen = false
+                        editor.forceActiveFocus()
+                    }
+                }
+
                 // === BOTTOM PIP-BOY STATUS FOOTER ===
                 Rectangle {
                     Layout.fillWidth: true
@@ -1151,6 +1191,30 @@ ApplicationWindow {
                         // Live toggles on the right.
                         RowLayout {
                             spacing: 6
+
+                            Text {
+                                objectName: "proofFooterLabel"
+                                text: (!backend.spellCheckEnabled && !backend.grammarCheckEnabled)
+                                      ? qsTr("PROOF:OFF")
+                                      : (backend.proofIssueCount > 0
+                                         ? qsTr("PROOF:%1").arg(backend.proofIssueCount)
+                                         : qsTr("PROOF:OK"))
+                                color: (!backend.spellCheckEnabled && !backend.grammarCheckEnabled)
+                                       ? p.fgDim
+                                       : (backend.proofIssueCount > 0 ? p.accent : p.fgBright)
+                                font.family: win.monoFont
+                                font.pixelSize: 10
+                                font.bold: true
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -3
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: win.proofPanelOpen = !win.proofPanelOpen
+                                }
+                            }
+
+                            Text { text: "|"; color: p.border; font.family: win.monoFont; font.pixelSize: 10 }
 
                             Text {
                                 objectName: "autosaveFooterLabel"
@@ -1280,6 +1344,15 @@ ApplicationWindow {
         onEditTriggered: function(action) {
             win.handleEditAction(action)
         }
+        onSuggestionTriggered: function(start, end, replacement) {
+            win.applyProofFix(start, end, replacement)
+        }
+        onAddToDictionaryTriggered: function(word) {
+            backend.addWordToDictionary(word)
+        }
+        onIgnoreWordTriggered: function(word) {
+            backend.ignoreWordForSession(word)
+        }
     }
 
     // === HELP / SHORTCUTS OVERLAY ===
@@ -1294,6 +1367,16 @@ ApplicationWindow {
     // === SYSTEM SETTINGS OVERLAY ===
     PipSettingsDialog {
         id: settingsDialog
+        themeColors: win.p
+        fontFamily: win.monoFont
+        cornerRadius: theme.radius
+        rightToLeft: win.rightToLeft
+        onOpenDictionaryRequested: dictionaryDialog.open()
+    }
+
+    // === USER DICTIONARY MANAGER ===
+    PipDictionaryDialog {
+        id: dictionaryDialog
         themeColors: win.p
         fontFamily: win.monoFont
         cornerRadius: theme.radius

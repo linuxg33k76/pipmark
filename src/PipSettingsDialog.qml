@@ -21,6 +21,8 @@ Popup {
     property int cornerRadius: 0
     property bool rightToLeft: false
 
+    signal openDictionaryRequested()
+
     readonly property var delayPresets: [3, 5, 10, 30, 60]
 
     function applyDelayText() {
@@ -251,6 +253,102 @@ Popup {
                     font.family: root.fontFamily
                     font.pixelSize: 10
                     wrapMode: Text.Wrap
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    color: root.themeColors.border
+                }
+
+                // --- Proofreading section ---
+                Text {
+                    text: qsTr("PROOFREADING")
+                    color: root.themeColors.accent
+                    font.family: root.fontFamily
+                    font.pixelSize: 11
+                    font.bold: true
+                    font.letterSpacing: 1.2
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Spell checking")
+                        color: root.themeColors.fg
+                        font.family: root.fontFamily
+                        font.pixelSize: 11
+                    }
+
+                    PipButton {
+                        text: backend.spellCheckEnabled ? qsTr("ON") : qsTr("OFF")
+                        active: backend.spellCheckEnabled
+                        fgColor: root.themeColors.fg
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.borderBright
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: backend.spellCheckEnabled = !backend.spellCheckEnabled
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Grammar checking")
+                        color: root.themeColors.fg
+                        font.family: root.fontFamily
+                        font.pixelSize: 11
+                    }
+
+                    PipButton {
+                        text: backend.grammarCheckEnabled ? qsTr("ON") : qsTr("OFF")
+                        active: backend.grammarCheckEnabled
+                        fgColor: root.themeColors.fg
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.borderBright
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: backend.grammarCheckEnabled = !backend.grammarCheckEnabled
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("User dictionary")
+                        color: root.themeColors.fg
+                        font.family: root.fontFamily
+                        font.pixelSize: 11
+                    }
+
+                    PipButton {
+                        text: qsTr("MANAGE (%1)").arg(backend.userDictionaryCount)
+                        fgColor: root.themeColors.accent
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.accent
+                        activeFg: root.themeColors.accentFg
+                        borderColor: root.themeColors.accent
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: {
+                            root.close()
+                            root.openDictionaryRequested()
+                        }
+                    }
                 }
 
                 Rectangle {

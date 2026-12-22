@@ -1,6 +1,7 @@
 #include "markdownhighlighter.h"
 
 #include <QRegularExpression>
+#include <QTextBlock>
 #include <QTextCharFormat>
 
 namespace {
@@ -31,6 +32,34 @@ MarkdownHighlighter::MarkdownHighlighter(QTextDocument *document)
 void MarkdownHighlighter::setPalette(const PipPalette &palette) {
     m_palette = palette;
     rehighlight();
+}
+
+void MarkdownHighlighter::setProofIssues(const QVector<ProofIssue> &issues) {
+    m_proofIssues = issues;
+    rehighlight();
+}
+
+void MarkdownHighlighter::applyProofUnderlines(int blockPosition, int blockLength) {
+    if (m_proofIssues.isEmpty() || blockLength <= 0)
+        return;
+    const int blockEnd = blockPosition + blockLength;
+    const QColor spellColor = m_palette.light ? QColor(QStringLiteral("#D62828"))
+                                              : QColor(QStringLiteral("#FF5C5C"));
+    const QColor grammarColor = m_palette.light ? QColor(QStringLiteral("#0077B6"))
+                                                : m_palette.accent;
+    for (const ProofIssue &issue : m_proofIssues) {
+        if (issue.end <= blockPosition || issue.start >= blockEnd)
+            continue;
+        const int s = qMax(issue.start, blockPosition) - blockPosition;
+        const int e = qMin(issue.end, blockEnd) - blockPosition;
+        const QColor underline = (issue.kind == QStringLiteral("spelling")) ? spellColor : grammarColor;
+        for (int i = s; i < e; ++i) {
+            QTextCharFormat fmt = format(i);
+            fmt.setUnderlineStyle(QTextCharFormat::WaveUnderline);
+            fmt.setUnderlineColor(underline);
+            setFormat(i, 1, fmt);
+        }
+    }
 }
 
 void MarkdownHighlighter::highlightBlock(const QString &text) {
@@ -98,6 +127,7 @@ void MarkdownHighlighter::highlightBlock(const QString &text) {
     if (const auto m = headingRe.match(text); m.hasMatch()) {
         setFormat(m.capturedStart(1), m.capturedLength(1), markerFmt);
         setFormat(m.capturedStart(2), m.capturedLength(2), headingFmt);
+        applyProofUnderlines(currentBlock().position(), text.size());
         return;
     }
 
@@ -194,4 +224,6 @@ void MarkdownHighlighter::highlightBlock(const QString &text) {
         setFormat(m.capturedStart(1), m.capturedLength(1), markerFmt);
         setFormat(m.capturedEnd() - m.capturedLength(1), m.capturedLength(1), markerFmt);
     }
+
+    applyProofUnderlines(currentBlock().position(), text.size());
 }

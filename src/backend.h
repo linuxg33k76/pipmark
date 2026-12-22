@@ -11,6 +11,7 @@
 
 class FilePicker;
 class MarkdownHighlighter;
+class Proofreader;
 class Theme;
 
 // Owns document state, atomic file I/O, Pip-Boy phosphor palettes, markdown
@@ -37,6 +38,17 @@ class Backend : public QObject {
     Q_PROPERTY(bool autosaveEnabled READ autosaveEnabled WRITE setAutosaveEnabled NOTIFY settingsChanged)
     Q_PROPERTY(int autosaveDelaySeconds READ autosaveDelaySeconds WRITE setAutosaveDelaySeconds NOTIFY settingsChanged)
     Q_PROPERTY(int previewWidth READ previewWidth WRITE setPreviewWidth NOTIFY settingsChanged)
+    Q_PROPERTY(bool spellCheckEnabled READ spellCheckEnabled WRITE setSpellCheckEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool grammarCheckEnabled READ grammarCheckEnabled WRITE setGrammarCheckEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool hunspellAvailable READ hunspellAvailable CONSTANT)
+    Q_PROPERTY(QString dictionaryError READ dictionaryError CONSTANT)
+    Q_PROPERTY(QVariantList proofIssues READ proofIssues NOTIFY proofChanged)
+    Q_PROPERTY(int proofIssueCount READ proofIssueCount NOTIFY proofChanged)
+    Q_PROPERTY(int spellingIssueCount READ spellingIssueCount NOTIFY proofChanged)
+    Q_PROPERTY(int grammarIssueCount READ grammarIssueCount NOTIFY proofChanged)
+    Q_PROPERTY(QStringList userDictionary READ userDictionary NOTIFY dictionaryChanged)
+    Q_PROPERTY(int userDictionaryCount READ userDictionaryCount NOTIFY dictionaryChanged)
+    Q_PROPERTY(QString userDictionaryPath READ userDictionaryPath CONSTANT)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
     Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
     Q_PROPERTY(int matchCount READ matchCount NOTIFY findChanged)
@@ -52,7 +64,8 @@ public:
     Q_ENUM(ViewMode)
 
     explicit Backend(Theme *theme = nullptr, FilePicker *filePicker = nullptr,
-                     bool persistSettings = true, QObject *parent = nullptr);
+                     bool persistSettings = true, QObject *parent = nullptr,
+                     Proofreader *proofreader = nullptr);
     ~Backend() override;
 
     QString text() const { return m_text; }
@@ -75,6 +88,17 @@ public:
     bool autosaveEnabled() const { return m_autosaveEnabled; }
     int autosaveDelaySeconds() const { return m_autosaveDelaySeconds; }
     int previewWidth() const { return m_previewWidth; }
+    bool spellCheckEnabled() const { return m_spellCheckEnabled; }
+    bool grammarCheckEnabled() const { return m_grammarCheckEnabled; }
+    bool hunspellAvailable() const;
+    QString dictionaryError() const;
+    QVariantList proofIssues() const;
+    int proofIssueCount() const;
+    int spellingIssueCount() const;
+    int grammarIssueCount() const;
+    QStringList userDictionary() const;
+    int userDictionaryCount() const;
+    QString userDictionaryPath() const;
     bool isAutosavePending() const { return m_autosaveTimer.isActive(); }
     QString statusMessage() const { return m_statusMessage; }
     bool statusIsError() const { return m_statusIsError; }
@@ -94,6 +118,15 @@ public:
     void setAutosaveEnabled(bool enabled);
     void setAutosaveDelaySeconds(int seconds);
     void setPreviewWidth(int width);
+    void setSpellCheckEnabled(bool enabled);
+    void setGrammarCheckEnabled(bool enabled);
+
+    // Proofreading & custom user dictionary actions.
+    Q_INVOKABLE QVariantMap proofIssueAt(int pos) const;
+    Q_INVOKABLE bool addWordToDictionary(const QString &word);
+    Q_INVOKABLE bool removeWordFromDictionary(const QString &word);
+    Q_INVOKABLE void ignoreWordForSession(const QString &word);
+    Q_INVOKABLE void checkProofreadingNow();
 
     // Pauses/resumes pending autosave while a confirmation dialog is open so
     // automatic writes never race against the user's choice.
@@ -150,6 +183,8 @@ signals:
     void saveSucceeded();
     void saveFailed(const QString &message);
     void autosaveTriggered();
+    void proofChanged();
+    void dictionaryChanged();
 
 private:
     void scheduleAutosave();
@@ -165,6 +200,7 @@ private:
 
     Theme *m_theme = nullptr;
     FilePicker *m_filePicker = nullptr;
+    Proofreader *m_proofreader = nullptr;
     bool m_persistSettings = true;
     QPointer<MarkdownHighlighter> m_highlighter;
 
@@ -189,6 +225,8 @@ private:
     int m_autosaveDelaySeconds = 5;
     bool m_autosavePaused = false;
     int m_previewWidth = 520;
+    bool m_spellCheckEnabled = true;
+    bool m_grammarCheckEnabled = true;
     QTimer m_autosaveTimer;
 
     QString m_statusMessage;

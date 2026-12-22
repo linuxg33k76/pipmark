@@ -17,6 +17,7 @@
 #include "backend.h"
 #include "filepicker.h"
 #include "markdownrenderer.h"
+#include "proofreader.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -554,12 +555,113 @@ private slots:
         QVERIFY(backend.renderedHtml().contains("shot.png"));
     }
 
+    void proofreaderMasksMarkdownAndDetectsGrammar() {
+        const QString md = QStringLiteral(
+            "This is the the test with a apple and an cat.\n"
+            "First sentence. second sentence with i and alot of ideas.\n"
+            "It could of worked,right ? Check  spaces.\n"
+            "Valid: an hour and a university and e.g. this stays fine.\n"
+            "```sh\n"
+            "the the recieve a apple\n"
+            "```\n"
+            "Inline `the the` and [link](a_apple.png) and https://example.com/the\n");
+        const QString masked = Proofreader::maskMarkdown(md);
+        QVERIFY(!masked.contains("recieve"));
+        QVERIFY(!masked.contains("a_apple.png"));
+        QVERIFY(!masked.contains("https://"));
+
+        const QVector<ProofIssue> issues = Proofreader::analyzeGrammar(md, masked);
+        auto hasMsg = [&](const QString &needle) {
+            for (const ProofIssue &i : issues) {
+                if (i.message.contains(needle, Qt::CaseInsensitive))
+                    return true;
+            }
+            return false;
+        };
+        QVERIFY(hasMsg("Repeated word"));
+        QVERIFY(hasMsg("Use \"an\" before \"apple\""));
+        QVERIFY(hasMsg("Use \"a\" before \"cat\""));
+        QVERIFY(hasMsg("Capitalize start of sentence"));
+        QVERIFY(hasMsg("Capitalize pronoun \"I\""));
+        QVERIFY(hasMsg("a lot"));
+        QVERIFY(hasMsg("have"));
+        QVERIFY(hasMsg("Add space after"));
+        QVERIFY(hasMsg("Remove space before"));
+        QVERIFY(hasMsg("Multiple consecutive spaces"));
+        // Verify code-block lines and exceptions were not falsely flagged.
+        QVERIFY(!hasMsg("hour"));
+        QVERIFY(!hasMsg("university"));
+        QVERIFY(!hasMsg("this"));
+    }
+
+    void proofreaderDictionaryAndSpellCheckWork() {
+        QTemporaryDir dir;
+        const QString dictPath = dir.filePath("dict.txt");
+        Proofreader proof(dictPath);
+
+        // Add, dedupe case-insensitively, persist, and reload.
+        QVERIFY(proof.addWord("PipMark"));
+        QVERIFY(!proof.addWord("pipmark"));
+        QCOMPARE(proof.userDictionary(), QStringList{"PipMark"});
+
+        Proofreader reloaded(dictPath);
+        QCOMPARE(reloaded.userDictionary(), QStringList{"PipMark"});
+        QVERIFY(reloaded.isWordAccepted("pipmark"));
+
+        // Ignore for session does not persist.
+        reloaded.ignoreForSession("RadAway");
+        QVERIFY(reloaded.isWordAccepted("radaway"));
+        reloaded.clearSessionIgnores();
+        QVERIFY(!reloaded.isWordAccepted("radaway"));
+
+        // Run real async Hunspell check when a dictionary is installed on the machine.
+        if (reloaded.hunspellAvailable()) {
+            reloaded.checkNow("Please recieve PipMark and Zorkblat.");
+            QTRY_VERIFY_WITH_TIMEOUT(reloaded.spellingIssueCount() >= 2, 3000);
+            auto list = reloaded.issuesAsVariantList();
+            bool sawRecieve = false;
+            bool sawPipMark = false;
+            for (const QVariant &v : list) {
+                const QVariantMap m = v.toMap();
+                if (m.value("word").toString() == "recieve") {
+                    sawRecieve = true;
+                    QVERIFY(m.value("suggestions").toStringList().contains("receive"));
+                }
+                if (m.value("word").toString() == "PipMark")
+                    sawPipMark = true;
+            }
+            QVERIFY(sawRecieve);
+            QVERIFY(!sawPipMark); // Accepted via user dictionary!
+
+            // Adding a flagged word clears it immediately.
+            QVERIFY(reloaded.addWord("Zorkblat"));
+            bool sawZork = false;
+            for (const ProofIssue &i : reloaded.issues()) {
+                if (i.word == "Zorkblat")
+                    sawZork = true;
+            }
+            QVERIFY(!sawZork);
+
+            // Removing restores it on recheck.
+            QVERIFY(reloaded.removeWord("Zorkblat"));
+            QTRY_VERIFY_WITH_TIMEOUT([&] {
+                for (const ProofIssue &i : reloaded.issues()) {
+                    if (i.word == "Zorkblat")
+                        return true;
+                }
+                return false;
+            }(), 3000);
+        }
+    }
+
     void windowSplitViewIconMenuAndShortcutsWork() {
         QTemporaryDir dir;
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
-        Backend backend(&theme, nullptr, false);
+        auto *proof = new Proofreader(dir.filePath("dict.txt"));
+        Backend backend(&theme, nullptr, false, nullptr, proof);
+        proof->setParent(&backend);
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -636,6 +738,31 @@ private slots:
         QTRY_VERIFY(help->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
+
+        // Proofread panel opens on Ctrl+Shift+G, dictionary dialog opens on Ctrl+Shift+D.
+        auto *proofPanel = item(window->contentItem(), "proofreadPanel");
+        QVERIFY(proofPanel);
+        QTest::keyClick(window, Qt::Key_G, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(proofPanel->isVisible());
+        QTest::keyClick(window, Qt::Key_G, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(!proofPanel->isVisible());
+
+        auto *dictDialog = window->findChild<QObject *>("dictionaryDialog");
+        QVERIFY(dictDialog);
+        QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(dictDialog->property("opened").toBool());
+        auto *dictContent = dictDialog->property("contentItem").value<QQuickItem *>();
+        QVERIFY(dictContent);
+        auto *wordInput = item(dictContent, "dictionaryWordInput");
+        auto *addBtn = item(dictContent, "dictionaryAddButton");
+        QVERIFY(wordInput && addBtn);
+        wordInput->setProperty("text", "VaultTec");
+        const QPointF addPt = addBtn->mapToScene(QPointF(addBtn->width() / 2, addBtn->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, addPt.toPoint());
+        QTRY_COMPARE(backend.userDictionaryCount(), 1);
+        QCOMPARE(backend.userDictionary(), QStringList{"VaultTec"});
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!dictDialog->property("visible").toBool());
 
         // Settings dialog opens on Ctrl+, shows default 5s autosave, and updates live.
         auto *autoLabel = item(window->contentItem(), "autosaveFooterLabel");
