@@ -1,0 +1,1280 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: win
+    width: 1180
+    height: 760
+    minimumWidth: 720
+    minimumHeight: 460
+    visible: true
+    title: (backend.modified ? "* " : "") + backend.fileName + " — PipMark"
+    color: p.bezelBg
+
+    readonly property var p: backend.palette
+    readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
+    readonly property string monoFont: "JetBrainsMono Nerd Font, Liberation Mono, Adwaita Mono, monospace"
+
+    Material.theme: p.light ? Material.Light : Material.Dark
+    Material.accent: p.fg
+    Material.background: p.screenBg
+    Material.foreground: p.fg
+
+    // Split divider ratio (0.25 .. 0.75).
+    property real splitRatio: 0.5
+    // Guards proportional scroll sync so editor and preview never loop.
+    property bool syncingScroll: false
+    // Tracks pending destructive action behind the unsaved-changes dialog.
+    property string pendingAction: ""
+    property bool loadingEditorText: false
+    property bool findOpen: false
+    property bool findCaseSensitive: false
+
+    function syncEditorFromBackend() {
+        loadingEditorText = true
+        editor.text = backend.text
+        loadingEditorText = false
+        editor.cursorPosition = 0
+        updateCursorStats()
+    }
+
+    function updateCursorStats() {
+        var pos = Math.min(editor.cursorPosition, editor.text.length)
+        var before = editor.text.slice(0, pos)
+        var nl = before.lastIndexOf("\n")
+        var lines = before.split("\n").length
+        var col = nl < 0 ? pos + 1 : pos - nl
+        backend.cursorLine = lines
+        backend.cursorColumn = col
+    }
+
+    function applyFormat(action) {
+        var edit = backend.computeFormatEdit(action, editor.text, editor.selectionStart, editor.selectionEnd)
+        if (!edit || edit.replacement === undefined)
+            return
+        editor.forceActiveFocus()
+        // Use TextEdit remove/insert so formatting merges into the native undo stack.
+        editor.remove(edit.start, edit.end)
+        editor.insert(edit.start, edit.replacement)
+        editor.select(edit.selStart, edit.selEnd)
+        updateCursorStats()
+    }
+
+    function handleEditAction(action) {
+        editor.forceActiveFocus()
+        switch (action) {
+        case "undo":      editor.undo(); break
+        case "redo":      editor.redo(); break
+        case "cut":       editor.cut(); break
+        case "copy":      editor.copy(); break
+        case "paste":     editor.paste(); break
+        case "selectall": editor.selectAll(); break
+        }
+    }
+
+    function openContextMenuAtCursor() {
+        var rect = editor.positionToRectangle(editor.cursorPosition)
+        var pt = editor.mapToItem(win.contentItem, rect.x, rect.y + rect.height + 4)
+        contextMenu.openAt(pt.x, pt.y, win.width, win.height)
+    }
+
+    function requestGuardedAction(actionName) {
+        if (backend.modified) {
+            pendingAction = actionName
+            unsavedDialog.open()
+            return
+        }
+        runPendingAction(actionName)
+    }
+
+    function runPendingAction(actionName) {
+        pendingAction = ""
+        if (actionName === "new") {
+            backend.newDocument()
+            editor.forceActiveFocus()
+        } else if (actionName === "open") {
+            backend.requestOpen()
+        } else if (actionName === "quit") {
+            Qt.quit()
+        }
+    }
+
+    function openFind() {
+        findOpen = true
+        findInput.forceActiveFocus()
+        findInput.selectAll()
+        if (findInput.text !== "")
+            runFindUpdate()
+    }
+
+    function closeFind() {
+        findOpen = false
+        editor.forceActiveFocus()
+    }
+
+    function runFindUpdate() {
+        var res = backend.updateFind(findInput.text, findCaseSensitive, editor.selectionStart)
+        if (res.found) {
+            editor.select(res.start, res.end)
+            scrollCursorIntoView()
+        }
+    }
+
+    function runFindNext() {
+        var res = backend.findNext(findInput.text, findCaseSensitive, editor.selectionStart)
+        if (res.found) {
+            editor.select(res.start, res.end)
+            scrollCursorIntoView()
+        }
+    }
+
+    function runFindPrev() {
+        var res = backend.findPrev(findInput.text, findCaseSensitive, editor.selectionStart)
+        if (res.found) {
+            editor.select(res.start, res.end)
+            scrollCursorIntoView()
+        }
+    }
+
+    function scrollCursorIntoView() {
+        var r = editor.positionToRectangle(editor.cursorPosition)
+        var pad = 40
+        if (r.y < editorFlick.contentY + pad) {
+            editorFlick.contentY = Math.max(0, r.y - pad)
+        } else if (r.y + r.height > editorFlick.contentY + editorFlick.height - pad) {
+            editorFlick.contentY = Math.max(0, r.y + r.height + pad - editorFlick.height)
+        }
+    }
+
+    function formatPad(num, digits) {
+        var s = String(num)
+        while (s.length < digits)
+            s = "0" + s
+        return s
+    }
+
+    function viewModeLabel() {
+        if (backend.viewMode === 0) return qsTr("EDIT")
+        if (backend.viewMode === 2) return qsTr("PREVIEW")
+        return qsTr("SPLIT")
+    }
+
+    Connections {
+        target: backend
+        function onDocumentReplaced() {
+            win.syncEditorFromBackend()
+        }
+        function onSaveSucceeded() {
+            if (win.pendingAction !== "")
+                win.runPendingAction(win.pendingAction)
+        }
+        function onSaveFailed() {
+            win.pendingAction = ""
+        }
+    }
+
+    onClosing: function(close) {
+        if (backend.modified && pendingAction !== "quit_confirmed") {
+            close.accepted = false
+            pendingAction = "quit"
+            unsavedDialog.open()
+        }
+    }
+
+    Component.onCompleted: {
+        syncEditorFromBackend()
+        backend.attachHighlighter(editor.textDocument)
+        editor.forceActiveFocus()
+    }
+
+    // Editor-safe keyboard shortcuts (Ctrl combinations + F1 so typing is never hijacked).
+    Shortcut { sequence: "F1"; onActivated: helpDialog.opened ? helpDialog.close() : helpDialog.open() }
+    Shortcut { sequence: "Ctrl+?"; onActivated: helpDialog.opened ? helpDialog.close() : helpDialog.open() }
+    Shortcut { sequence: "Ctrl+N"; onActivated: win.requestGuardedAction("new") }
+    Shortcut { sequence: "Ctrl+O"; onActivated: win.requestGuardedAction("open") }
+    Shortcut { sequence: "Ctrl+S"; onActivated: backend.save() }
+    Shortcut { sequence: "Ctrl+Shift+S"; onActivated: backend.saveAs() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: win.requestGuardedAction("quit") }
+    Shortcut { sequence: "Ctrl+F"; onActivated: win.openFind() }
+    Shortcut { sequence: "F3"; enabled: win.findOpen; onActivated: win.runFindNext() }
+    Shortcut { sequence: "Shift+F3"; enabled: win.findOpen; onActivated: win.runFindPrev() }
+    Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !unsavedDialog.opened; onActivated: win.closeFind() }
+
+    Shortcut { sequence: "Ctrl+1"; onActivated: backend.viewMode = 0 }
+    Shortcut { sequence: "Ctrl+2"; onActivated: backend.viewMode = 1 }
+    Shortcut { sequence: "Ctrl+3"; onActivated: backend.viewMode = 2 }
+
+    Shortcut { sequence: "Ctrl+B"; enabled: backend.viewMode !== 2; onActivated: win.applyFormat("bold") }
+    Shortcut { sequence: "Ctrl+I"; enabled: backend.viewMode !== 2; onActivated: win.applyFormat("italic") }
+    Shortcut { sequence: "Ctrl+Shift+X"; enabled: backend.viewMode !== 2; onActivated: win.applyFormat("strike") }
+    Shortcut { sequence: "Ctrl+`"; enabled: backend.viewMode !== 2; onActivated: win.applyFormat("code") }
+    Shortcut { sequence: "Ctrl+K"; enabled: backend.viewMode !== 2; onActivated: win.applyFormat("link") }
+    Shortcut { sequence: "Ctrl+Shift+M"; enabled: backend.viewMode !== 2; onActivated: win.openContextMenuAtCursor() }
+
+    Shortcut { sequence: "Ctrl+Shift+P"; onActivated: backend.cyclePalette() }
+    Shortcut { sequence: "Ctrl+Shift+L"; onActivated: backend.scanlinesEnabled = !backend.scanlinesEnabled }
+    Shortcut { sequence: "Ctrl++"; onActivated: backend.zoomIn() }
+    Shortcut { sequence: "Ctrl+="; onActivated: backend.zoomIn() }
+    Shortcut { sequence: "Ctrl+-"; onActivated: backend.zoomOut() }
+    Shortcut { sequence: "Ctrl+0"; onActivated: backend.zoomReset() }
+
+    Item {
+        id: rootMirror
+        anchors.fill: parent
+        LayoutMirroring.enabled: win.rightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        // Outer metallic Pip-Boy unit bezel padding.
+        Rectangle {
+            id: screenBezel
+            anchors.fill: parent
+            anchors.margins: 8
+            color: p.screenBg
+            border.color: p.borderBright
+            border.width: 2
+            radius: Math.min(6, theme.radius + 2)
+            clip: true
+
+            // Subtle corner bracket accents on the bezel.
+            Repeater {
+                model: [
+                    { x: 0, y: 0 },
+                    { x: screenBezel.width - 14, y: 0 },
+                    { x: 0, y: screenBezel.height - 14 },
+                    { x: screenBezel.width - 14, y: screenBezel.height - 14 }
+                ]
+                delegate: Rectangle {
+                    required property var modelData
+                    x: modelData.x
+                    y: modelData.y
+                    width: 14
+                    height: 14
+                    color: "transparent"
+                    border.color: p.fgBright
+                    border.width: 1
+                    opacity: 0.35
+                }
+            }
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+
+                // === TOP PIP-BOY HEADER & STEPPED TAB BAR ===
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 46
+                    color: p.surfaceBg
+
+                    // Signature bottom horizontal phosphor line.
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        height: 2
+                        color: p.borderBright
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        spacing: 10
+
+                        // Brand & active file status.
+                        RowLayout {
+                            spacing: 8
+                            Layout.minimumWidth: 160
+
+                            Rectangle {
+                                Layout.preferredWidth: 8
+                                Layout.preferredHeight: 24
+                                color: p.fgBright
+                            }
+
+                            ColumnLayout {
+                                spacing: 0
+
+                                Text {
+                                    text: "PIP-MARK 3000"
+                                    color: p.fgBright
+                                    font.family: win.monoFont
+                                    font.pixelSize: 13
+                                    font.bold: true
+                                    font.letterSpacing: 1.4
+                                }
+
+                                RowLayout {
+                                    spacing: 6
+
+                                    Text {
+                                        objectName: "fileNameLabel"
+                                        text: backend.fileName
+                                        color: p.fgDim
+                                        font.family: win.monoFont
+                                        font.pixelSize: 10
+                                        elide: Text.ElideMiddle
+                                        Layout.maximumWidth: 200
+                                    }
+
+                                    Text {
+                                        objectName: "modifiedBadge"
+                                        visible: backend.modified
+                                        text: qsTr("[MOD]")
+                                        color: p.accent
+                                        font.family: win.monoFont
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
+                                }
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        // Classic Pip-Boy View Tabs: EDIT | SPLIT | PREVIEW
+                        RowLayout {
+                            Layout.alignment: Qt.AlignBottom
+                            spacing: 6
+
+                            Repeater {
+                                model: [
+                                    { mode: 0, label: qsTr("EDIT"),    tip: "Ctrl+1" },
+                                    { mode: 1, label: qsTr("SPLIT"),   tip: "Ctrl+2" },
+                                    { mode: 2, label: qsTr("PREVIEW"), tip: "Ctrl+3" }
+                                ]
+                                delegate: Item {
+                                    id: tabItem
+                                    required property var modelData
+                                    objectName: "tabMode_" + modelData.mode
+                                    readonly property bool selected: backend.viewMode === modelData.mode
+                                    Layout.preferredWidth: tabLabel.implicitWidth + 28
+                                    Layout.preferredHeight: 34
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.bottomMargin: tabItem.selected ? 0 : 2
+                                        color: tabItem.selected ? p.screenBg : (tabMouse.containsMouse ? p.codeBg : "transparent")
+                                        border.color: tabItem.selected ? p.borderBright : (tabMouse.containsMouse ? p.border : "transparent")
+                                        border.width: tabItem.selected ? 2 : 1
+
+                                        // Cover the bottom line when selected for authentic stepped-tab look.
+                                        Rectangle {
+                                            visible: tabItem.selected
+                                            anchors.bottom: parent.bottom
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.leftMargin: 2
+                                            anchors.rightMargin: 2
+                                            height: 3
+                                            color: p.screenBg
+                                        }
+                                    }
+
+                                    Text {
+                                        id: tabLabel
+                                        anchors.centerIn: parent
+                                        anchors.verticalCenterOffset: tabItem.selected ? 0 : -1
+                                        text: tabItem.modelData.label
+                                        color: tabItem.selected ? p.fgBright : (tabMouse.containsMouse ? p.fg : p.fgDim)
+                                        font.family: win.monoFont
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                        font.letterSpacing: 1.5
+                                    }
+
+                                    MouseArea {
+                                        id: tabMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            backend.viewMode = tabItem.modelData.mode
+                                            if (tabItem.modelData.mode !== 2)
+                                                editor.forceActiveFocus()
+                                        }
+                                    }
+
+                                    ToolTip.visible: tabMouse.containsMouse
+                                    ToolTip.delay: 500
+                                    ToolTip.text: tabItem.modelData.tip
+                                }
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        // Quick file & utility action buttons.
+                        RowLayout {
+                            spacing: 4
+
+                            PipButton {
+                                iconName: "new"
+                                toolTipText: qsTr("New document (Ctrl+N)")
+                                fgColor: p.fg
+                                activeBg: p.fg
+                                activeFg: p.screenBg
+                                borderColor: p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: win.requestGuardedAction("new")
+                            }
+
+                            PipButton {
+                                iconName: "open"
+                                toolTipText: qsTr("Open file (Ctrl+O)")
+                                fgColor: p.fg
+                                activeBg: p.fg
+                                activeFg: p.screenBg
+                                borderColor: p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: win.requestGuardedAction("open")
+                            }
+
+                            PipButton {
+                                iconName: "save"
+                                toolTipText: qsTr("Save file (Ctrl+S)")
+                                fgColor: backend.modified ? p.accent : p.fg
+                                activeBg: backend.modified ? p.accent : p.fg
+                                activeFg: p.screenBg
+                                borderColor: backend.modified ? p.accent : p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: backend.save()
+                            }
+
+                            PipButton {
+                                iconName: "find"
+                                active: win.findOpen
+                                toolTipText: qsTr("Find (Ctrl+F)")
+                                fgColor: p.fg
+                                activeBg: p.fg
+                                activeFg: p.screenBg
+                                borderColor: p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: win.findOpen ? win.closeFind() : win.openFind()
+                            }
+
+                            PipButton {
+                                iconName: "help"
+                                toolTipText: qsTr("Shortcuts & help (F1)")
+                                fgColor: p.fg
+                                activeBg: p.fg
+                                activeFg: p.screenBg
+                                borderColor: p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: helpDialog.open()
+                            }
+                        }
+                    }
+                }
+
+                // === FIND BAR (COLLAPSIBLE) ===
+                Rectangle {
+                    visible: win.findOpen
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 38
+                    color: p.codeBg
+
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        height: 1
+                        color: p.border
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        spacing: 8
+
+                        Text {
+                            text: qsTr("FIND:")
+                            color: p.accent
+                            font.family: win.monoFont
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 260
+                            Layout.preferredHeight: 26
+                            color: p.screenBg
+                            border.color: findInput.activeFocus ? p.borderBright : p.border
+                            border.width: 1
+
+                            TextInput {
+                                id: findInput
+                                objectName: "findInput"
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                verticalAlignment: TextInput.AlignVCenter
+                                color: p.fgBright
+                                selectionColor: p.selectionBg
+                                selectedTextColor: p.fgBright
+                                font.family: win.monoFont
+                                font.pixelSize: 12
+                                clip: true
+                                onTextChanged: win.runFindUpdate()
+                                Keys.onReturnPressed: function(event) {
+                                    if (event.modifiers & Qt.ShiftModifier)
+                                        win.runFindPrev()
+                                    else
+                                        win.runFindNext()
+                                }
+                                Keys.onEscapePressed: win.closeFind()
+                            }
+                        }
+
+                        Text {
+                            text: findInput.text === ""
+                                  ? qsTr("0 / 0")
+                                  : (backend.matchCount === 0
+                                     ? qsTr("NO MATCH")
+                                     : "%1 / %2".arg(backend.currentMatchIndex + 1).arg(backend.matchCount))
+                            color: backend.matchCount === 0 && findInput.text !== "" ? p.accent : p.fgDim
+                            font.family: win.monoFont
+                            font.pixelSize: 11
+                            Layout.minimumWidth: 68
+                        }
+
+                        PipButton {
+                            text: "Aa"
+                            active: win.findCaseSensitive
+                            fgColor: p.fg
+                            activeBg: p.accent
+                            activeFg: p.accentFg
+                            borderColor: p.border
+                            cornerRadius: theme.radius
+                            fontFamily: win.monoFont
+                            toolTipText: qsTr("Match case")
+                            onClicked: {
+                                win.findCaseSensitive = !win.findCaseSensitive
+                                win.runFindUpdate()
+                            }
+                        }
+
+                        PipButton {
+                            text: qsTr("PREV")
+                            fgColor: p.fg
+                            activeBg: p.fg
+                            activeFg: p.screenBg
+                            borderColor: p.border
+                            cornerRadius: theme.radius
+                            fontFamily: win.monoFont
+                            onClicked: win.runFindPrev()
+                        }
+
+                        PipButton {
+                            text: qsTr("NEXT")
+                            fgColor: p.fg
+                            activeBg: p.fg
+                            activeFg: p.screenBg
+                            borderColor: p.border
+                            cornerRadius: theme.radius
+                            fontFamily: win.monoFont
+                            onClicked: win.runFindNext()
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        PipButton {
+                            text: "×"
+                            fgColor: p.fgDim
+                            activeBg: p.accent
+                            activeFg: p.accentFg
+                            borderColor: p.border
+                            cornerRadius: theme.radius
+                            fontFamily: win.monoFont
+                            onClicked: win.closeFind()
+                        }
+                    }
+                }
+
+                // === MAIN WORKSPACE: EDIT / SPLIT / PREVIEW ===
+                Item {
+                    id: workspace
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    readonly property bool showEditor: backend.viewMode === 0 || backend.viewMode === 1
+                    readonly property bool showPreview: backend.viewMode === 1 || backend.viewMode === 2
+                    readonly property bool isSplit: backend.viewMode === 1
+                    readonly property real dividerWidth: isSplit ? 8 : 0
+                    readonly property real editorPaneWidth: isSplit
+                        ? Math.floor((width - dividerWidth) * win.splitRatio)
+                        : (showEditor ? width : 0)
+
+                    // --- MARKDOWN EDITOR PANE ---
+                    Rectangle {
+                        id: editorPane
+                        objectName: "editorPane"
+                        visible: workspace.showEditor
+                        x: 0
+                        y: 0
+                        width: workspace.editorPaneWidth
+                        height: workspace.height
+                        color: p.screenBg
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            spacing: 0
+
+                            // Pane sub-header.
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 24
+                                color: p.codeBg
+
+                                Rectangle {
+                                    anchors.bottom: parent.bottom
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    height: 1
+                                    color: p.border
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    spacing: 8
+
+                                    Text {
+                                        text: qsTr("[ SRC // MARKDOWN ]")
+                                        color: p.fg
+                                        font.family: win.monoFont
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        font.letterSpacing: 1
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    Text {
+                                        text: qsTr("R-CLICK: ICONS")
+                                        color: p.fgDim
+                                        font.family: win.monoFont
+                                        font.pixelSize: 9
+                                        font.letterSpacing: 0.8
+                                    }
+
+                                    MouseArea {
+                                        id: toolkitHintMouse
+                                        Layout.preferredWidth: toolkitBadge.implicitWidth
+                                        Layout.preferredHeight: 18
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: win.openContextMenuAtCursor()
+
+                                        Rectangle {
+                                            id: toolkitBadge
+                                            implicitWidth: badgeText.implicitWidth + 10
+                                            implicitHeight: 18
+                                            anchors.centerIn: parent
+                                            color: toolkitHintMouse.containsMouse ? p.fg : "transparent"
+                                            border.color: p.border
+                                            border.width: 1
+
+                                            Text {
+                                                id: badgeText
+                                                anchors.centerIn: parent
+                                                text: qsTr("MD +")
+                                                color: toolkitHintMouse.containsMouse ? p.screenBg : p.accent
+                                                font.family: win.monoFont
+                                                font.pixelSize: 9
+                                                font.bold: true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Editor scrolling body with line-number gutter.
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+
+                                // Line number gutter.
+                                Rectangle {
+                                    id: gutter
+                                    x: 0
+                                    y: 0
+                                    width: 46
+                                    height: parent.height
+                                    color: p.codeBg
+                                    clip: true
+
+                                    Rectangle {
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.bottom: parent.bottom
+                                        width: 1
+                                        color: p.border
+                                    }
+
+                                    Item {
+                                        id: lineNumbers
+                                        x: 0
+                                        y: -editorFlick.contentY
+                                        width: gutter.width - 8
+                                        height: editor.height
+
+                                        // Compute each logical line's exact Y position from the editor
+                                        // layout so line numbers stay aligned even when lines wrap.
+                                        property int lineLayoutRev: 0
+                                        Connections {
+                                            target: editor
+                                            function onPaintedHeightChanged() { lineNumbers.lineLayoutRev++ }
+                                            function onWidthChanged() { lineNumbers.lineLayoutRev++ }
+                                            function onTextChanged() { lineNumbers.lineLayoutRev++ }
+                                        }
+                                        Connections {
+                                            target: backend
+                                            function onSettingsChanged() { lineNumbers.lineLayoutRev++ }
+                                            function onDocumentReplaced() { lineNumbers.lineLayoutRev++ }
+                                        }
+
+                                        Repeater {
+                                            model: {
+                                                // Depend on revision so positions recompute after layout changes.
+                                                void(lineNumbers.lineLayoutRev)
+                                                const txt = editor.text
+                                                const rows = []
+                                                let pos = 0
+                                                let lineNo = 1
+                                                const total = Math.max(1, txt.split("\n").length)
+                                                const padWidth = total >= 1000 ? 4 : 3
+                                                while (true) {
+                                                    const r = editor.positionToRectangle(pos)
+                                                    rows.push({
+                                                        num: win.formatPad(lineNo, padWidth),
+                                                        y: r.y,
+                                                        h: r.height,
+                                                        current: lineNo === backend.cursorLine
+                                                    })
+                                                    const nl = txt.indexOf("\n", pos)
+                                                    if (nl < 0)
+                                                        break
+                                                    pos = nl + 1
+                                                    lineNo++
+                                                }
+                                                return rows
+                                            }
+                                            delegate: Text {
+                                                required property var modelData
+                                                x: 0
+                                                y: modelData.y
+                                                width: lineNumbers.width
+                                                height: modelData.h
+                                                horizontalAlignment: Text.AlignRight
+                                                verticalAlignment: Text.AlignTop
+                                                text: modelData.num
+                                                color: modelData.current ? p.fgBright : p.fgDim
+                                                font.family: win.monoFont
+                                                font.pixelSize: backend.fontSize
+                                                font.bold: modelData.current
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Flickable {
+                                    id: editorFlick
+                                    x: gutter.width
+                                    y: 0
+                                    width: parent.width - gutter.width
+                                    height: parent.height
+                                    clip: true
+                                    contentWidth: width
+                                    contentHeight: Math.max(height, editor.paintedHeight + 48)
+                                    boundsBehavior: Flickable.StopAtBounds
+
+                                    ScrollBar.vertical: ScrollBar {
+                                        policy: ScrollBar.AsNeeded
+                                        contentItem: Rectangle {
+                                            implicitWidth: 6
+                                            color: p.borderBright
+                                            opacity: 0.65
+                                        }
+                                        background: Rectangle {
+                                            color: p.codeBg
+                                        }
+                                    }
+
+                                    onContentYChanged: {
+                                        if (backend.scrollSyncEnabled && workspace.isSplit && !win.syncingScroll) {
+                                            const maxEd = Math.max(1, contentHeight - height)
+                                            const maxPr = Math.max(0, previewFlick.contentHeight - previewFlick.height)
+                                            win.syncingScroll = true
+                                            previewFlick.contentY = Math.max(0, Math.min(maxPr, (contentY / maxEd) * maxPr))
+                                            win.syncingScroll = false
+                                        }
+                                    }
+
+                                    TextEdit {
+                                        id: editor
+                                        objectName: "markdownEditor"
+                                        width: editorFlick.width - 12
+                                        height: Math.max(editorFlick.height, paintedHeight + 48)
+                                        leftPadding: 14
+                                        rightPadding: 14
+                                        topPadding: 14
+                                        bottomPadding: 28
+                                        color: p.fg
+                                        selectionColor: p.selectionBg
+                                        selectedTextColor: p.fgBright
+                                        font.family: win.monoFont
+                                        font.pixelSize: backend.fontSize
+                                        wrapMode: TextEdit.Wrap
+                                        selectByMouse: true
+                                        persistentSelection: true
+                                        tabStopDistance: font.pixelSize * 2.4
+
+                                        cursorDelegate: Rectangle {
+                                            id: pipCursor
+                                            width: Math.max(2, Math.floor(editor.font.pixelSize * 0.14))
+                                            color: p.fgBright
+                                            visible: editor.activeFocus
+
+                                            SequentialAnimation on opacity {
+                                                running: editor.activeFocus
+                                                loops: Animation.Infinite
+                                                NumberAnimation { to: 1.0; duration: 0 }
+                                                PauseAnimation { duration: 530 }
+                                                NumberAnimation { to: 0.15; duration: 80 }
+                                                PauseAnimation { duration: 420 }
+                                                NumberAnimation { to: 1.0; duration: 80 }
+                                            }
+                                        }
+
+                                        onTextChanged: {
+                                            if (!win.loadingEditorText) {
+                                                backend.updateTextFromEditor(text)
+                                                win.updateCursorStats()
+                                            }
+                                        }
+
+                                        onCursorPositionChanged: {
+                                            win.updateCursorStats()
+                                        }
+
+                                        // Right-click opens the full Markdown Icon Menu right at the pointer
+                                        // without interfering with left-click selection or wheel scrolling.
+                                        TapHandler {
+                                            acceptedButtons: Qt.RightButton
+                                            onTapped: function(eventPoint) {
+                                                var pt = editor.mapToItem(win.contentItem, eventPoint.position.x, eventPoint.position.y)
+                                                contextMenu.openAt(pt.x, pt.y, win.width, win.height)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // --- DRAGGABLE SPLIT DIVIDER ---
+                    Rectangle {
+                        id: splitDivider
+                        objectName: "splitDivider"
+                        visible: workspace.isSplit
+                        x: workspace.editorPaneWidth
+                        y: 0
+                        width: workspace.dividerWidth
+                        height: workspace.height
+                        color: dividerMouse.pressed || dividerMouse.containsMouse ? p.surfaceBg : p.codeBg
+
+                        Rectangle {
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: dividerMouse.pressed || dividerMouse.containsMouse ? 2 : 1
+                            color: dividerMouse.pressed || dividerMouse.containsMouse ? p.fgBright : p.borderBright
+                        }
+
+                        // Center phosphor grip ticks.
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 4
+                            Repeater {
+                                model: 5
+                                Rectangle {
+                                    width: 4
+                                    height: 2
+                                    color: dividerMouse.pressed || dividerMouse.containsMouse ? p.fgBright : p.fgDim
+                                }
+                            }
+                        }
+
+                        MouseArea {
+                            id: dividerMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.SplitHCursor
+                            property real startX: 0
+                            property real startRatio: 0.5
+                            onPressed: function(mouse) {
+                                startX = mapToItem(workspace, mouse.x, mouse.y).x
+                                startRatio = win.splitRatio
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (!pressed)
+                                    return
+                                var curX = mapToItem(workspace, mouse.x, mouse.y).x
+                                var delta = (curX - startX) / Math.max(1, workspace.width)
+                                win.splitRatio = Math.max(0.25, Math.min(0.75, startRatio + delta))
+                            }
+                            onDoubleClicked: win.splitRatio = 0.5
+                        }
+                    }
+
+                    // --- LIVE RENDERED PREVIEW PANE ---
+                    Rectangle {
+                        id: previewPane
+                        objectName: "previewPane"
+                        visible: workspace.showPreview
+                        x: workspace.isSplit ? workspace.editorPaneWidth + workspace.dividerWidth : 0
+                        y: 0
+                        width: workspace.isSplit
+                            ? workspace.width - workspace.editorPaneWidth - workspace.dividerWidth
+                            : (workspace.showPreview ? workspace.width : 0)
+                        height: workspace.height
+                        color: p.screenBg
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            spacing: 0
+
+                            // Preview sub-header.
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 24
+                                color: p.codeBg
+
+                                Rectangle {
+                                    anchors.bottom: parent.bottom
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    height: 1
+                                    color: p.border
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 8
+
+                                    Text {
+                                        text: qsTr("[ OUT // RENDERED ]")
+                                        color: p.fg
+                                        font.family: win.monoFont
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        font.letterSpacing: 1
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    Text {
+                                        text: backend.scrollSyncEnabled && workspace.isSplit
+                                              ? qsTr("SCROLL SYNC: ON")
+                                              : qsTr("LIVE PREVIEW")
+                                        color: p.fgDim
+                                        font.family: win.monoFont
+                                        font.pixelSize: 9
+                                        font.letterSpacing: 0.8
+                                    }
+                                }
+                            }
+
+                            Flickable {
+                                id: previewFlick
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                contentWidth: width
+                                contentHeight: Math.max(height, previewText.paintedHeight + 48)
+                                boundsBehavior: Flickable.StopAtBounds
+
+                                ScrollBar.vertical: ScrollBar {
+                                    policy: ScrollBar.AsNeeded
+                                    contentItem: Rectangle {
+                                        implicitWidth: 6
+                                        color: p.borderBright
+                                        opacity: 0.65
+                                    }
+                                    background: Rectangle {
+                                        color: p.codeBg
+                                    }
+                                }
+
+                                onContentYChanged: {
+                                    if (backend.scrollSyncEnabled && workspace.isSplit && !win.syncingScroll) {
+                                        const maxPr = Math.max(1, contentHeight - height)
+                                        const maxEd = Math.max(0, editorFlick.contentHeight - editorFlick.height)
+                                        win.syncingScroll = true
+                                        editorFlick.contentY = Math.max(0, Math.min(maxEd, (contentY / maxPr) * maxEd))
+                                        win.syncingScroll = false
+                                    }
+                                }
+
+                                TextEdit {
+                                    id: previewText
+                                    objectName: "previewPaneText"
+                                    width: previewFlick.width - 12
+                                    readOnly: true
+                                    selectByMouse: true
+                                    textFormat: TextEdit.RichText
+                                    wrapMode: TextEdit.Wrap
+                                    leftPadding: 20
+                                    rightPadding: 20
+                                    topPadding: 14
+                                    bottomPadding: 28
+                                    color: p.fg
+                                    selectionColor: p.selectionBg
+                                    selectedTextColor: p.fgBright
+                                    font.family: win.monoFont
+                                    font.pixelSize: backend.fontSize
+                                    text: backend.renderedHtml
+
+                                    onLinkActivated: function(link) {
+                                        backend.openExternalLink(link)
+                                    }
+
+                                    HoverHandler {
+                                        cursorShape: previewText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // === BOTTOM PIP-BOY STATUS FOOTER ===
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 28
+                    color: p.surfaceBg
+
+                    Rectangle {
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        height: 1
+                        color: p.borderBright
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        spacing: 12
+
+                        Text {
+                            visible: backend.statusMessage !== ""
+                            text: backend.statusMessage
+                            color: backend.statusIsError ? p.accent : p.fgBright
+                            font.family: win.monoFont
+                            font.pixelSize: 10
+                            font.bold: true
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+
+                        RowLayout {
+                            visible: backend.statusMessage === ""
+                            spacing: 12
+                            Layout.fillWidth: true
+
+                            Text {
+                                text: qsTr("LN %1 : COL %2")
+                                          .arg(win.formatPad(backend.cursorLine, 3))
+                                          .arg(win.formatPad(backend.cursorColumn, 2))
+                                color: p.fgBright
+                                font.family: win.monoFont
+                                font.pixelSize: 10
+                                font.bold: true
+                            }
+
+                            Text {
+                                text: qsTr("%Ln words", "", backend.wordCount)
+                                color: p.fg
+                                font.family: win.monoFont
+                                font.pixelSize: 10
+                            }
+
+                            Text {
+                                text: qsTr("%Ln lines", "", backend.lineCount)
+                                color: p.fgDim
+                                font.family: win.monoFont
+                                font.pixelSize: 10
+                            }
+
+                            Text {
+                                text: qsTr("%Ln chars", "", backend.charCount)
+                                color: p.fgDim
+                                font.family: win.monoFont
+                                font.pixelSize: 10
+                            }
+
+                            Item { Layout.fillWidth: true }
+                        }
+
+                        // Live toggles on the right.
+                        RowLayout {
+                            spacing: 6
+
+                            Text {
+                                text: qsTr("SYNC")
+                                color: backend.scrollSyncEnabled ? p.fgBright : p.fgDim
+                                font.family: win.monoFont
+                                font.pixelSize: 10
+                                font.bold: true
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -3
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: backend.scrollSyncEnabled = !backend.scrollSyncEnabled
+                                }
+                            }
+
+                            Text { text: "|"; color: p.border; font.family: win.monoFont; font.pixelSize: 10 }
+
+                            Text {
+                                text: backend.scanlinesEnabled ? qsTr("CRT:ON") : qsTr("CRT:OFF")
+                                color: backend.scanlinesEnabled ? p.fgBright : p.fgDim
+                                font.family: win.monoFont
+                                font.pixelSize: 10
+                                font.bold: true
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -3
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: backend.scanlinesEnabled = !backend.scanlinesEnabled
+                                }
+                            }
+
+                            Text { text: "|"; color: p.border; font.family: win.monoFont; font.pixelSize: 10 }
+
+                            Text {
+                                text: "%1PX".arg(backend.fontSize)
+                                color: p.fg
+                                font.family: win.monoFont
+                                font.pixelSize: 10
+                                font.bold: true
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -3
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: backend.zoomReset()
+                                }
+                            }
+
+                            Text { text: "|"; color: p.border; font.family: win.monoFont; font.pixelSize: 10 }
+
+                            Rectangle {
+                                objectName: "paletteButton"
+                                implicitWidth: palText.implicitWidth + 12
+                                implicitHeight: 18
+                                color: palMouse.containsMouse ? p.fg : p.codeBg
+                                border.color: p.borderBright
+                                border.width: 1
+
+                                Text {
+                                    id: palText
+                                    anchors.centerIn: parent
+                                    text: backend.paletteLabel
+                                    color: palMouse.containsMouse ? p.screenBg : p.fgBright
+                                    font.family: win.monoFont
+                                    font.pixelSize: 9
+                                    font.bold: true
+                                    font.letterSpacing: 0.8
+                                }
+
+                                MouseArea {
+                                    id: palMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: backend.cyclePalette()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Subtle non-interactive CRT scanline overlay.
+            PipScanlines {
+                anchors.fill: parent
+                active: backend.scanlinesEnabled
+                lightMode: p.light
+            }
+        }
+    }
+
+    // === RIGHT-CLICK MARKDOWN ICON CONTEXT MENU ===
+    MarkdownIconMenu {
+        id: contextMenu
+        themeColors: win.p
+        fontFamily: win.monoFont
+        cornerRadius: theme.radius
+        canUndo: editor.canUndo
+        canRedo: editor.canRedo
+        hasSelection: editor.selectionStart !== editor.selectionEnd
+        rightToLeft: win.rightToLeft
+        onFormatTriggered: function(action) {
+            win.applyFormat(action)
+        }
+        onEditTriggered: function(action) {
+            win.handleEditAction(action)
+        }
+    }
+
+    // === HELP / SHORTCUTS OVERLAY ===
+    PipHelpDialog {
+        id: helpDialog
+        themeColors: win.p
+        fontFamily: win.monoFont
+        cornerRadius: theme.radius
+        rightToLeft: win.rightToLeft
+    }
+
+    // === UNSAVED CHANGES GUARD ===
+    PipUnsavedDialog {
+        id: unsavedDialog
+        themeColors: win.p
+        fontFamily: win.monoFont
+        cornerRadius: theme.radius
+        fileName: backend.fileName
+        rightToLeft: win.rightToLeft
+        onSaveRequested: {
+            backend.save()
+        }
+        onDiscardRequested: {
+            var next = win.pendingAction
+            if (next === "quit") {
+                win.pendingAction = "quit_confirmed"
+                Qt.quit()
+            } else {
+                win.runPendingAction(next)
+            }
+        }
+        onCancelRequested: {
+            win.pendingAction = ""
+        }
+    }
+}

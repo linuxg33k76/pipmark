@@ -1,0 +1,862 @@
+#include "backend.h"
+
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QQuickTextDocument>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSettings>
+
+#include "filepicker.h"
+#include "markdownhighlighter.h"
+#include "portalfilepicker.h"
+#include "theme.h"
+
+namespace {
+
+PipPalette makeGreenPalette() {
+    PipPalette p;
+    p.id = QStringLiteral("green");
+    p.label = QStringLiteral("PIP GREEN");
+    p.screenBg = QColor(QStringLiteral("#041007"));
+    p.surfaceBg = QColor(QStringLiteral("#08210E"));
+    p.bezelBg = QColor(QStringLiteral("#0C120E"));
+    p.fg = QColor(QStringLiteral("#18F246"));
+    p.fgBright = QColor(QStringLiteral("#85FF9D"));
+    p.fgDim = QColor(QStringLiteral("#0E8C2A"));
+    p.border = QColor(QStringLiteral("#146E26"));
+    p.borderBright = QColor(QStringLiteral("#1EFF52"));
+    p.selectionBg = QColor(QStringLiteral("#165924"));
+    p.accent = QColor(QStringLiteral("#FFC145"));
+    p.accentFg = QColor(QStringLiteral("#09110A"));
+    p.codeBg = QColor(QStringLiteral("#06190B"));
+    p.light = false;
+    return p;
+}
+
+PipPalette makeAmberPalette() {
+    PipPalette p;
+    p.id = QStringLiteral("amber");
+    p.label = QStringLiteral("NV AMBER");
+    p.screenBg = QColor(QStringLiteral("#110A02"));
+    p.surfaceBg = QColor(QStringLiteral("#231505"));
+    p.bezelBg = QColor(QStringLiteral("#14100B"));
+    p.fg = QColor(QStringLiteral("#FFB642"));
+    p.fgBright = QColor(QStringLiteral("#FFE09E"));
+    p.fgDim = QColor(QStringLiteral("#9E6819"));
+    p.border = QColor(QStringLiteral("#704710"));
+    p.borderBright = QColor(QStringLiteral("#FFC461"));
+    p.selectionBg = QColor(QStringLiteral("#57360A"));
+    p.accent = QColor(QStringLiteral("#6BF298"));
+    p.accentFg = QColor(QStringLiteral("#110A02"));
+    p.codeBg = QColor(QStringLiteral("#1A1004"));
+    p.light = false;
+    return p;
+}
+
+PipPalette makeBluePalette() {
+    PipPalette p;
+    p.id = QStringLiteral("blue");
+    p.label = QStringLiteral("VAULT BLUE");
+    p.screenBg = QColor(QStringLiteral("#030D14"));
+    p.surfaceBg = QColor(QStringLiteral("#071D2B"));
+    p.bezelBg = QColor(QStringLiteral("#0A1014"));
+    p.fg = QColor(QStringLiteral("#4AD4FF"));
+    p.fgBright = QColor(QStringLiteral("#B5EDFF"));
+    p.fgDim = QColor(QStringLiteral("#227A96"));
+    p.border = QColor(QStringLiteral("#165A70"));
+    p.borderBright = QColor(QStringLiteral("#66DCFF"));
+    p.selectionBg = QColor(QStringLiteral("#0F4659"));
+    p.accent = QColor(QStringLiteral("#FFD166"));
+    p.accentFg = QColor(QStringLiteral("#030D14"));
+    p.codeBg = QColor(QStringLiteral("#051520"));
+    p.light = false;
+    return p;
+}
+
+PipPalette makeWhitePalette() {
+    PipPalette p;
+    p.id = QStringLiteral("white");
+    p.label = QStringLiteral("CRT WHITE");
+    p.screenBg = QColor(QStringLiteral("#0A0D0B"));
+    p.surfaceBg = QColor(QStringLiteral("#151B17"));
+    p.bezelBg = QColor(QStringLiteral("#0F1210"));
+    p.fg = QColor(QStringLiteral("#DCEEE0"));
+    p.fgBright = QColor(QStringLiteral("#FFFFFF"));
+    p.fgDim = QColor(QStringLiteral("#7D9483"));
+    p.border = QColor(QStringLiteral("#46594B"));
+    p.borderBright = QColor(QStringLiteral("#CBE3D0"));
+    p.selectionBg = QColor(QStringLiteral("#304235"));
+    p.accent = QColor(QStringLiteral("#FFB642"));
+    p.accentFg = QColor(QStringLiteral("#0A0D0B"));
+    p.codeBg = QColor(QStringLiteral("#101512"));
+    p.light = false;
+    return p;
+}
+
+PipPalette makeOmarchyPalette(const Theme *theme) {
+    if (!theme)
+        return makeGreenPalette();
+    PipPalette p;
+    p.id = QStringLiteral("omarchy");
+    p.label = QStringLiteral("OMARCHY");
+    p.screenBg = theme->background();
+    p.fg = theme->foreground();
+    p.accent = theme->accent();
+    p.accentFg = theme->accentForeground();
+    p.light = theme->light();
+    p.surfaceBg = p.light ? p.screenBg.darker(106) : p.screenBg.lighter(135);
+    p.bezelBg = p.light ? p.screenBg.darker(114) : p.screenBg.darker(135);
+    p.fgBright = p.light ? p.fg.darker(130) : p.fg.lighter(120);
+    p.fgDim = p.light ? p.fg.lighter(180) : p.fg.darker(160);
+    p.border = p.light ? p.fg.lighter(240) : p.fg.darker(260);
+    p.borderBright = p.accent;
+    const QColor sel = theme->colors().value(QStringLiteral("selection")).value<QColor>();
+    p.selectionBg = sel.isValid() ? sel : (p.light ? p.accent.lighter(165) : p.accent.darker(280));
+    p.codeBg = p.light ? p.screenBg.darker(108) : p.screenBg.lighter(122);
+    return p;
+}
+
+QStringList paletteOrder() {
+    return {QStringLiteral("green"), QStringLiteral("amber"), QStringLiteral("blue"),
+            QStringLiteral("white"), QStringLiteral("omarchy")};
+}
+
+void expandToLineRange(const QString &text, int selStart, int selEnd, int *lineStart, int *lineEnd) {
+    int start = qBound(0, selStart, text.size());
+    int end = qBound(start, selEnd, text.size());
+    int ls = text.lastIndexOf(QChar('\n'), start > 0 ? start - 1 : 0);
+    if (start == 0 || ls < 0)
+        ls = 0;
+    else
+        ls += 1;
+
+    int le = end;
+    if (le > ls && le <= text.size() && text.at(le - 1) == QChar('\n'))
+        le -= 1;
+    int nextNl = text.indexOf(QChar('\n'), le);
+    if (nextNl < 0)
+        le = text.size();
+    else
+        le = nextNl;
+
+    *lineStart = ls;
+    *lineEnd = le;
+}
+
+QVariantMap makeEdit(int start, int end, const QString &replacement, int selStart, int selEnd) {
+    return {
+        {QStringLiteral("start"), start},
+        {QStringLiteral("end"), end},
+        {QStringLiteral("replacement"), replacement},
+        {QStringLiteral("selStart"), selStart},
+        {QStringLiteral("selEnd"), selEnd},
+    };
+}
+
+QVariantMap wrapOrToggle(const QString &text, int selStart, int selEnd,
+                         const QString &prefix, const QString &suffix,
+                         const QString &placeholder) {
+    const int s = qBound(0, qMin(selStart, selEnd), text.size());
+    const int e = qBound(s, qMax(selStart, selEnd), text.size());
+    const QString selected = text.mid(s, e - s);
+    const int pLen = prefix.size();
+    const int xLen = suffix.size();
+
+    // Unwrap if the markers sit directly outside the selection.
+    if (s >= pLen && e + xLen <= text.size()
+        && text.mid(s - pLen, pLen) == prefix
+        && text.mid(e, xLen) == suffix) {
+        return makeEdit(s - pLen, e + xLen, selected, s - pLen, s - pLen + selected.size());
+    }
+    // Unwrap if the selection itself includes the markers.
+    if (selected.size() >= pLen + xLen
+        && selected.startsWith(prefix) && selected.endsWith(suffix)) {
+        const QString inner = selected.mid(pLen, selected.size() - pLen - xLen);
+        return makeEdit(s, e, inner, s, s + inner.size());
+    }
+
+    if (selected.isEmpty()) {
+        const QString rep = prefix + placeholder + suffix;
+        return makeEdit(s, e, rep, s + pLen, s + pLen + placeholder.size());
+    }
+    const QString rep = prefix + selected + suffix;
+    return makeEdit(s, e, rep, s + pLen, s + pLen + selected.size());
+}
+
+QVariantMap toggleHeading(const QString &text, int selStart, int selEnd, int level) {
+    int ls = 0, le = 0;
+    expandToLineRange(text, selStart, selEnd, &ls, &le);
+    const QString block = text.mid(ls, le - ls);
+    const QString targetPrefix = QString(level, QChar('#')) + QChar(' ');
+    static const QRegularExpression existingRe(QStringLiteral("^#{1,6}\\s+"));
+
+    QStringList lines = block.split(QChar('\n'));
+    bool allHaveTarget = !lines.isEmpty();
+    for (const QString &l : lines) {
+        if (!l.startsWith(targetPrefix)) {
+            allHaveTarget = false;
+            break;
+        }
+    }
+
+    for (QString &l : lines) {
+        if (allHaveTarget) {
+            l.remove(0, targetPrefix.size());
+        } else {
+            l.remove(existingRe);
+            l.prepend(targetPrefix);
+        }
+    }
+    const QString rep = lines.join(QChar('\n'));
+    return makeEdit(ls, le, rep, ls + rep.size(), ls + rep.size());
+}
+
+QVariantMap toggleLinePrefix(const QString &text, int selStart, int selEnd,
+                             const QString &prefix, const QRegularExpression &stripRe,
+                             bool numbered = false) {
+    int ls = 0, le = 0;
+    expandToLineRange(text, selStart, selEnd, &ls, &le);
+    const QString block = text.mid(ls, le - ls);
+    QStringList lines = block.split(QChar('\n'));
+
+    bool allMatch = true;
+    int nonEmpty = 0;
+    for (const QString &l : lines) {
+        if (l.trimmed().isEmpty())
+            continue;
+        ++nonEmpty;
+        if (!stripRe.match(l).hasMatch()) {
+            allMatch = false;
+            break;
+        }
+    }
+    if (nonEmpty == 0)
+        allMatch = false;
+
+    int num = 1;
+    for (QString &l : lines) {
+        if (l.trimmed().isEmpty() && lines.size() > 1)
+            continue;
+        if (allMatch) {
+            l.remove(stripRe);
+        } else {
+            if (!stripRe.match(l).hasMatch()) {
+                l.prepend(numbered ? QStringLiteral("%1. ").arg(num++) : prefix);
+            } else if (numbered) {
+                ++num;
+            }
+        }
+    }
+    const QString rep = lines.join(QChar('\n'));
+    return makeEdit(ls, le, rep, ls, ls + rep.size());
+}
+
+} // namespace
+
+Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QObject *parent)
+    : QObject(parent)
+    , m_theme(theme)
+    , m_filePicker(filePicker)
+    , m_persistSettings(persistSettings) {
+    if (!m_filePicker)
+        m_filePicker = new PortalFilePicker(this);
+
+    connect(m_filePicker, &FilePicker::openSelected, this, [this](const QUrl &url) {
+        if (url.isLocalFile())
+            openPath(url.toLocalFile());
+    });
+    connect(m_filePicker, &FilePicker::saveSelected, this, [this](const QUrl &url) {
+        if (url.isLocalFile())
+            saveToPath(url.toLocalFile());
+    });
+    connect(m_filePicker, &FilePicker::failed, this, [this](const QString &msg, bool) {
+        setStatus(msg, true);
+    });
+
+    if (m_theme) {
+        connect(m_theme, &Theme::changed, this, [this] {
+            if (m_paletteId == QStringLiteral("omarchy"))
+                refreshPalette();
+        });
+    }
+
+    m_statusTimer.setSingleShot(true);
+    m_statusTimer.setInterval(4500);
+    connect(&m_statusTimer, &QTimer::timeout, this, &Backend::clearStatus);
+
+    loadSettings();
+    refreshPalette();
+    loadSampleDocument();
+}
+
+Backend::~Backend() = default;
+
+QString Backend::fileName() const {
+    if (m_filePath.isEmpty())
+        return tr("untitled.md");
+    return QFileInfo(m_filePath).fileName();
+}
+
+QVariantMap Backend::paletteMap() const {
+    return {
+        {QStringLiteral("id"), m_palette.id},
+        {QStringLiteral("label"), m_palette.label},
+        {QStringLiteral("screenBg"), m_palette.screenBg},
+        {QStringLiteral("surfaceBg"), m_palette.surfaceBg},
+        {QStringLiteral("bezelBg"), m_palette.bezelBg},
+        {QStringLiteral("fg"), m_palette.fg},
+        {QStringLiteral("fgBright"), m_palette.fgBright},
+        {QStringLiteral("fgDim"), m_palette.fgDim},
+        {QStringLiteral("border"), m_palette.border},
+        {QStringLiteral("borderBright"), m_palette.borderBright},
+        {QStringLiteral("selectionBg"), m_palette.selectionBg},
+        {QStringLiteral("accent"), m_palette.accent},
+        {QStringLiteral("accentFg"), m_palette.accentFg},
+        {QStringLiteral("codeBg"), m_palette.codeBg},
+        {QStringLiteral("light"), m_palette.light},
+    };
+}
+
+void Backend::setCursorLine(int line) {
+    line = qMax(1, line);
+    if (m_cursorLine == line)
+        return;
+    m_cursorLine = line;
+    emit cursorChanged();
+}
+
+void Backend::setCursorColumn(int column) {
+    column = qMax(1, column);
+    if (m_cursorColumn == column)
+        return;
+    m_cursorColumn = column;
+    emit cursorChanged();
+}
+
+void Backend::setViewMode(int mode) {
+    mode = qBound(0, mode, 2);
+    if (m_viewMode == mode)
+        return;
+    m_viewMode = mode;
+    emit viewModeChanged();
+    saveSettings();
+}
+
+void Backend::setPaletteId(const QString &id) {
+    const QString target = paletteOrder().contains(id) ? id : QStringLiteral("green");
+    if (m_paletteId == target)
+        return;
+    m_paletteId = target;
+    refreshPalette();
+    saveSettings();
+    setStatus(tr("Phosphor: %1").arg(m_palette.label));
+}
+
+void Backend::cyclePalette() {
+    const QStringList order = paletteOrder();
+    const int idx = order.indexOf(m_paletteId);
+    setPaletteId(order[(idx + 1) % order.size()]);
+}
+
+void Backend::setScanlinesEnabled(bool enabled) {
+    if (m_scanlinesEnabled == enabled)
+        return;
+    m_scanlinesEnabled = enabled;
+    emit settingsChanged();
+    saveSettings();
+    setStatus(enabled ? tr("CRT scanlines enabled") : tr("CRT scanlines disabled"));
+}
+
+void Backend::setScrollSyncEnabled(bool enabled) {
+    if (m_scrollSyncEnabled == enabled)
+        return;
+    m_scrollSyncEnabled = enabled;
+    emit settingsChanged();
+    saveSettings();
+}
+
+void Backend::setFontSize(int size) {
+    size = qBound(10, size, 28);
+    if (m_fontSize == size)
+        return;
+    m_fontSize = size;
+    emit settingsChanged();
+    recomputePreview();
+    saveSettings();
+}
+
+void Backend::zoomIn() {
+    setFontSize(m_fontSize + 1);
+}
+
+void Backend::zoomOut() {
+    setFontSize(m_fontSize - 1);
+}
+
+void Backend::zoomReset() {
+    setFontSize(14);
+}
+
+QString Backend::normalizeRawText(const QString &rawText) {
+    QString out = rawText;
+    out.replace(QChar::ParagraphSeparator, QChar('\n'));
+    return out;
+}
+
+void Backend::updateTextFromEditor(const QString &rawText) {
+    const QString normalized = normalizeRawText(rawText);
+    if (m_text == normalized)
+        return;
+    m_text = normalized;
+    emit textChanged();
+    recomputeStats();
+    recomputePreview();
+    if (modified() != m_lastModified) {
+        m_lastModified = modified();
+        emit modifiedChanged();
+    }
+}
+
+void Backend::attachHighlighter(QObject *quickTextDocument) {
+    auto *qtd = qobject_cast<QQuickTextDocument *>(quickTextDocument);
+    if (!qtd || !qtd->textDocument())
+        return;
+    if (m_highlighter)
+        m_highlighter->deleteLater();
+    m_highlighter = new MarkdownHighlighter(qtd->textDocument());
+    m_highlighter->setPalette(m_palette);
+}
+
+void Backend::newDocument() {
+    m_filePath.clear();
+    m_text.clear();
+    m_savedText.clear();
+    m_lastModified = false;
+    m_cursorLine = 1;
+    m_cursorColumn = 1;
+    emit fileChanged();
+    emit textChanged();
+    emit documentReplaced();
+    emit modifiedChanged();
+    emit cursorChanged();
+    recomputeStats();
+    recomputePreview();
+    setStatus(tr("New holotape initialized"));
+}
+
+void Backend::loadSampleDocument() {
+    m_filePath.clear();
+    m_text = defaultSampleDocument();
+    m_savedText = m_text;
+    m_lastModified = false;
+    m_cursorLine = 1;
+    m_cursorColumn = 1;
+    emit fileChanged();
+    emit textChanged();
+    emit documentReplaced();
+    emit modifiedChanged();
+    emit cursorChanged();
+    recomputeStats();
+    recomputePreview();
+}
+
+void Backend::requestOpen() {
+    const QString folder = m_filePath.isEmpty() ? QDir::homePath() : QFileInfo(m_filePath).absolutePath();
+    m_filePicker->openFile(folder);
+}
+
+bool Backend::openPath(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        setStatus(tr("Could not open %1: %2").arg(QFileInfo(path).fileName(), file.errorString()), true);
+        return false;
+    }
+    QString contents = QString::fromUtf8(file.readAll());
+    contents.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    contents.replace(QChar('\r'), QChar('\n'));
+    m_filePath = QFileInfo(path).absoluteFilePath();
+    m_text = contents;
+    m_savedText = contents;
+    m_lastModified = false;
+    m_cursorLine = 1;
+    m_cursorColumn = 1;
+    emit fileChanged();
+    emit textChanged();
+    emit documentReplaced();
+    emit modifiedChanged();
+    emit cursorChanged();
+    recomputeStats();
+    recomputePreview();
+    setStatus(tr("Loaded %1").arg(fileName()));
+    return true;
+}
+
+void Backend::loadInitialFile(const QString &path) {
+    if (!path.isEmpty())
+        openPath(path);
+}
+
+void Backend::save() {
+    if (m_filePath.isEmpty()) {
+        saveAs();
+        return;
+    }
+    saveToPath(m_filePath);
+}
+
+void Backend::saveAs() {
+    const QUrl suggested = m_filePath.isEmpty()
+        ? QUrl::fromLocalFile(QDir::home().filePath(QStringLiteral("field-log.md")))
+        : QUrl::fromLocalFile(m_filePath);
+    m_filePicker->saveFile(suggested);
+}
+
+bool Backend::saveToPath(const QString &path) {
+    const QString absPath = QFileInfo(path).absoluteFilePath();
+    QSaveFile file(absPath);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly)) {
+        const QString msg = tr("Could not save %1: %2").arg(QFileInfo(absPath).fileName(), file.errorString());
+        setStatus(msg, true);
+        emit saveFailed(msg);
+        return false;
+    }
+    const QByteArray bytes = m_text.toUtf8();
+    if (file.write(bytes) != bytes.size() || !file.commit()) {
+        const QString msg = tr("Could not save %1: %2").arg(QFileInfo(absPath).fileName(), file.errorString());
+        setStatus(msg, true);
+        emit saveFailed(msg);
+        return false;
+    }
+    const bool pathChanged = (m_filePath != absPath);
+    m_filePath = absPath;
+    m_savedText = m_text;
+    if (pathChanged)
+        emit fileChanged();
+    if (m_lastModified) {
+        m_lastModified = false;
+        emit modifiedChanged();
+    }
+    setStatus(tr("Saved %1").arg(fileName()));
+    emit saveSucceeded();
+    return true;
+}
+
+void Backend::openExternalLink(const QString &urlString) {
+    const QUrl url(urlString);
+    const QString scheme = url.scheme().toLower();
+    if (scheme == QStringLiteral("http") || scheme == QStringLiteral("https")
+        || scheme == QStringLiteral("mailto")) {
+        QDesktopServices::openUrl(url);
+        setStatus(tr("Opened link: %1").arg(urlString));
+    } else {
+        setStatus(tr("Link: %1").arg(urlString));
+    }
+}
+
+void Backend::clearStatus() {
+    if (m_statusMessage.isEmpty() && !m_statusIsError)
+        return;
+    m_statusMessage.clear();
+    m_statusIsError = false;
+    emit statusChanged();
+}
+
+void Backend::setStatus(const QString &message, bool isError) {
+    m_statusMessage = message;
+    m_statusIsError = isError;
+    emit statusChanged();
+    m_statusTimer.start();
+}
+
+void Backend::refreshPalette() {
+    m_palette = paletteForId(m_paletteId, m_theme);
+    emit paletteChanged();
+    if (m_highlighter)
+        m_highlighter->setPalette(m_palette);
+    recomputePreview();
+}
+
+PipPalette Backend::paletteForId(const QString &id, const Theme *theme) {
+    if (id == QStringLiteral("amber"))
+        return makeAmberPalette();
+    if (id == QStringLiteral("blue"))
+        return makeBluePalette();
+    if (id == QStringLiteral("white"))
+        return makeWhitePalette();
+    if (id == QStringLiteral("omarchy"))
+        return makeOmarchyPalette(theme);
+    return makeGreenPalette();
+}
+
+void Backend::recomputeStats() {
+    const int chars = m_text.size();
+    const int lines = m_text.isEmpty() ? 1 : m_text.count(QChar('\n')) + 1;
+    static const QRegularExpression wordRe(QStringLiteral("\\S+"));
+    int words = 0;
+    for (auto it = wordRe.globalMatch(m_text); it.hasNext(); it.next())
+        ++words;
+
+    if (chars != m_charCount || words != m_wordCount || lines != m_lineCount) {
+        m_charCount = chars;
+        m_wordCount = words;
+        m_lineCount = lines;
+        emit statsChanged();
+    }
+}
+
+void Backend::recomputePreview() {
+    m_renderedHtml = MarkdownRenderer::render(m_text, m_palette, m_fontSize);
+    emit renderedHtmlChanged();
+}
+
+QVariantMap Backend::computeFormatEdit(const QString &action, const QString &rawText,
+                                       int selStart, int selEnd) const {
+    const QString text = normalizeRawText(rawText);
+    const int s = qBound(0, qMin(selStart, selEnd), text.size());
+    const int e = qBound(s, qMax(selStart, selEnd), text.size());
+    const QString selected = text.mid(s, e - s);
+
+    if (action == QStringLiteral("h1"))
+        return toggleHeading(text, s, e, 1);
+    if (action == QStringLiteral("h2"))
+        return toggleHeading(text, s, e, 2);
+    if (action == QStringLiteral("h3"))
+        return toggleHeading(text, s, e, 3);
+    if (action == QStringLiteral("bold"))
+        return wrapOrToggle(text, s, e, QStringLiteral("**"), QStringLiteral("**"), QStringLiteral("bold text"));
+    if (action == QStringLiteral("italic"))
+        return wrapOrToggle(text, s, e, QStringLiteral("*"), QStringLiteral("*"), QStringLiteral("italic text"));
+    if (action == QStringLiteral("strike"))
+        return wrapOrToggle(text, s, e, QStringLiteral("~~"), QStringLiteral("~~"), QStringLiteral("strikethrough"));
+    if (action == QStringLiteral("highlight"))
+        return wrapOrToggle(text, s, e, QStringLiteral("=="), QStringLiteral("=="), QStringLiteral("highlighted"));
+    if (action == QStringLiteral("code"))
+        return wrapOrToggle(text, s, e, QStringLiteral("`"), QStringLiteral("`"), QStringLiteral("code"));
+    if (action == QStringLiteral("quote")) {
+        static const QRegularExpression re(QStringLiteral("^>\\s?"));
+        return toggleLinePrefix(text, s, e, QStringLiteral("> "), re);
+    }
+    if (action == QStringLiteral("bullet")) {
+        static const QRegularExpression re(QStringLiteral("^[-*+]\\s+(?!\\[[ xX]\\])"));
+        return toggleLinePrefix(text, s, e, QStringLiteral("- "), re);
+    }
+    if (action == QStringLiteral("number")) {
+        static const QRegularExpression re(QStringLiteral("^\\d+\\.\\s+"));
+        return toggleLinePrefix(text, s, e, QStringLiteral("1. "), re, true);
+    }
+    if (action == QStringLiteral("task")) {
+        static const QRegularExpression re(QStringLiteral("^[-*+]\\s+\\[[ xX]\\]\\s+"));
+        return toggleLinePrefix(text, s, e, QStringLiteral("- [ ] "), re);
+    }
+    if (action == QStringLiteral("codeblock")) {
+        const QString body = selected.isEmpty() ? QStringLiteral("echo \"WAR NEVER CHANGES\"") : selected;
+        const bool needLeading = s > 0 && text.at(s - 1) != QChar('\n');
+        const bool needTrailing = e < text.size() && text.at(e) != QChar('\n');
+        const QString rep = (needLeading ? QStringLiteral("\n") : QString())
+                          + QStringLiteral("```sh\n") + body + QStringLiteral("\n```")
+                          + (needTrailing ? QStringLiteral("\n") : QString());
+        const int innerStart = s + (needLeading ? 1 : 0) + 6;
+        return makeEdit(s, e, rep, innerStart, innerStart + body.size());
+    }
+    if (action == QStringLiteral("rule")) {
+        const bool needLeading = s > 0 && text.at(s - 1) != QChar('\n');
+        const QString rep = (needLeading ? QStringLiteral("\n\n") : QStringLiteral("\n"))
+                          + QStringLiteral("---\n\n");
+        const int pos = s + rep.size();
+        return makeEdit(s, e, rep, pos, pos);
+    }
+    if (action == QStringLiteral("link")) {
+        const QString label = selected.isEmpty() ? QStringLiteral("link text") : selected;
+        const QString url = QStringLiteral("https://example.com");
+        const QString rep = QStringLiteral("[") + label + QStringLiteral("](") + url + QStringLiteral(")");
+        if (selected.isEmpty())
+            return makeEdit(s, e, rep, s + 1, s + 1 + label.size());
+        const int urlStart = s + label.size() + 3;
+        return makeEdit(s, e, rep, urlStart, urlStart + url.size());
+    }
+    if (action == QStringLiteral("image")) {
+        const QString alt = selected.isEmpty() ? QStringLiteral("description") : selected;
+        const QString rep = QStringLiteral("![") + alt + QStringLiteral("](image.png)");
+        const int urlStart = s + alt.size() + 4;
+        return makeEdit(s, e, rep, urlStart, urlStart + 9);
+    }
+    if (action == QStringLiteral("table")) {
+        const bool needLeading = s > 0 && text.at(s - 1) != QChar('\n');
+        const QString tpl = QStringLiteral("| Column A | Column B | Column C |\n"
+                                           "| :--- | :---: | ---: |\n"
+                                           "| Alpha | Bravo | Charlie |\n"
+                                           "| Delta | Echo | Foxtrot |\n");
+        const QString rep = (needLeading ? QStringLiteral("\n\n") : QString()) + tpl;
+        const int start = s + (needLeading ? 2 : 0) + 2;
+        return makeEdit(s, e, rep, start, start + 8);
+    }
+    if (action == QStringLiteral("footnote")) {
+        const QString ref = QStringLiteral("[^1]");
+        const QString note = QStringLiteral("\n\n[^1]: Field note reference.");
+        if (text.contains(QStringLiteral("[^1]:")))
+            return makeEdit(s, e, ref, s + ref.size(), s + ref.size());
+        const QString rep = selected + ref;
+        if (e == text.size())
+            return makeEdit(s, e, rep + note, s + rep.size(), s + rep.size());
+        return makeEdit(s, e, rep, s + rep.size(), s + rep.size());
+    }
+    return {};
+}
+
+void Backend::rebuildMatches(const QString &query, bool caseSensitive) {
+    m_matches.clear();
+    m_lastQuery = query;
+    m_lastCaseSensitive = caseSensitive;
+    if (query.isEmpty()) {
+        m_currentMatchIndex = -1;
+        emit findChanged();
+        return;
+    }
+    const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    int pos = 0;
+    while ((pos = m_text.indexOf(query, pos, cs)) >= 0) {
+        m_matches.append(pos);
+        pos += qMax(1, query.size());
+    }
+}
+
+QVariantMap Backend::matchResult(int index) const {
+    if (index < 0 || index >= m_matches.size())
+        return {{QStringLiteral("found"), false}, {QStringLiteral("start"), -1}, {QStringLiteral("end"), -1}};
+    return {
+        {QStringLiteral("found"), true},
+        {QStringLiteral("start"), m_matches[index]},
+        {QStringLiteral("end"), m_matches[index] + m_lastQuery.size()},
+    };
+}
+
+QVariantMap Backend::updateFind(const QString &query, bool caseSensitive, int fromPos) {
+    rebuildMatches(query, caseSensitive);
+    if (m_matches.isEmpty()) {
+        m_currentMatchIndex = -1;
+        emit findChanged();
+        return matchResult(-1);
+    }
+    int best = 0;
+    for (int i = 0; i < m_matches.size(); ++i) {
+        if (m_matches[i] >= fromPos) {
+            best = i;
+            break;
+        }
+    }
+    m_currentMatchIndex = best;
+    emit findChanged();
+    return matchResult(best);
+}
+
+QVariantMap Backend::findNext(const QString &query, bool caseSensitive, int afterPos) {
+    if (query != m_lastQuery || caseSensitive != m_lastCaseSensitive)
+        rebuildMatches(query, caseSensitive);
+    if (m_matches.isEmpty()) {
+        m_currentMatchIndex = -1;
+        emit findChanged();
+        return matchResult(-1);
+    }
+    int next = 0;
+    for (int i = 0; i < m_matches.size(); ++i) {
+        if (m_matches[i] > afterPos) {
+            next = i;
+            break;
+        }
+    }
+    m_currentMatchIndex = next;
+    emit findChanged();
+    return matchResult(next);
+}
+
+QVariantMap Backend::findPrev(const QString &query, bool caseSensitive, int beforePos) {
+    if (query != m_lastQuery || caseSensitive != m_lastCaseSensitive)
+        rebuildMatches(query, caseSensitive);
+    if (m_matches.isEmpty()) {
+        m_currentMatchIndex = -1;
+        emit findChanged();
+        return matchResult(-1);
+    }
+    int prev = m_matches.size() - 1;
+    for (int i = m_matches.size() - 1; i >= 0; --i) {
+        if (m_matches[i] < beforePos) {
+            prev = i;
+            break;
+        }
+    }
+    m_currentMatchIndex = prev;
+    emit findChanged();
+    return matchResult(prev);
+}
+
+void Backend::loadSettings() {
+    if (!m_persistSettings)
+        return;
+    QSettings settings(QStringLiteral("omarchy"), QStringLiteral("pipmark"));
+    m_viewMode = qBound(0, settings.value(QStringLiteral("viewMode"), SplitView).toInt(), 2);
+    m_paletteId = settings.value(QStringLiteral("paletteId"), QStringLiteral("green")).toString();
+    if (!paletteOrder().contains(m_paletteId))
+        m_paletteId = QStringLiteral("green");
+    m_scanlinesEnabled = settings.value(QStringLiteral("scanlines"), true).toBool();
+    m_scrollSyncEnabled = settings.value(QStringLiteral("scrollSync"), true).toBool();
+    m_fontSize = qBound(10, settings.value(QStringLiteral("fontSize"), 14).toInt(), 28);
+}
+
+void Backend::saveSettings() {
+    if (!m_persistSettings)
+        return;
+    QSettings settings(QStringLiteral("omarchy"), QStringLiteral("pipmark"));
+    settings.setValue(QStringLiteral("viewMode"), m_viewMode);
+    settings.setValue(QStringLiteral("paletteId"), m_paletteId);
+    settings.setValue(QStringLiteral("scanlines"), m_scanlinesEnabled);
+    settings.setValue(QStringLiteral("scrollSync"), m_scrollSyncEnabled);
+    settings.setValue(QStringLiteral("fontSize"), m_fontSize);
+}
+
+QString Backend::defaultSampleDocument() {
+    return QStringLiteral(
+        "# VAULT-TEC FIELD LOG // 101\n"
+        "\n"
+        "> **STATUS:** Operational — ==Right-click anywhere== in the editor for the\n"
+        "> full Markdown icon menu, or use the `EDIT | SPLIT | PREVIEW` tabs above.\n"
+        "\n"
+        "## Mission Checklist\n"
+        "\n"
+        "- [x] Boot Pip-Mark 3000 phosphor terminal\n"
+        "- [x] Verify live split-view rendering\n"
+        "- [ ] Pack purified water & RadAway\n"
+        "- [ ] Chart signal relay near Sector 4[^1]\n"
+        "\n"
+        "## Formatting Testbed\n"
+        "\n"
+        "Standard *italic*, **bold**, ***bold italic***, ~~redacted~~, ==classified==,\n"
+        "and inline `holotape --verify` commands. Press `Ctrl+Shift+P` to cycle\n"
+        "phosphor colors (`GREEN`, `AMBER`, `BLUE`, `WHITE`, `OMARCHY`).\n"
+        "\n"
+        "```sh\n"
+        "# Check local Vault diagnostics\n"
+        "pip-diag --radiation --battery --sync\n"
+        "```\n"
+        "\n"
+        "## Supply Manifest\n"
+        "\n"
+        "| Item | Condition | Qty |\n"
+        "| :--- | :---: | ---: |\n"
+        "| Stimpak | Fresh | 4 |\n"
+        "| Fusion Cell | Charged | 28 |\n"
+        "| Sugar Bombs | ~~Expired~~ Fine | 2 |\n"
+        "\n"
+        "---\n"
+        "\n"
+        "### Quick Notes\n"
+        "\n"
+        "1. Right-click inside the editor to open the icon toolbar.\n"
+        "2. Drag the center divider to resize the split view (double-click to reset).\n"
+        "3. Visit [RobCo Field Archive](https://fallout.fandom.com) for specs.\n"
+        "\n"
+        "[^1]: Signal strength peaks after dusk at 104.2 MHz.\n");
+}

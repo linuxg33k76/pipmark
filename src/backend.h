@@ -1,0 +1,181 @@
+#pragma once
+
+#include <QObject>
+#include <QPointer>
+#include <QTimer>
+#include <QUrl>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include "markdownrenderer.h"
+
+class FilePicker;
+class MarkdownHighlighter;
+class Theme;
+
+// Owns document state, atomic file I/O, Pip-Boy phosphor palettes, markdown
+// rendering/highlighting, and smart formatting mutations.
+class Backend : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString text READ text NOTIFY textChanged)
+    Q_PROPERTY(QString renderedHtml READ renderedHtml NOTIFY renderedHtmlChanged)
+    Q_PROPERTY(QString filePath READ filePath NOTIFY fileChanged)
+    Q_PROPERTY(QString fileName READ fileName NOTIFY fileChanged)
+    Q_PROPERTY(bool modified READ modified NOTIFY modifiedChanged)
+    Q_PROPERTY(int wordCount READ wordCount NOTIFY statsChanged)
+    Q_PROPERTY(int charCount READ charCount NOTIFY statsChanged)
+    Q_PROPERTY(int lineCount READ lineCount NOTIFY statsChanged)
+    Q_PROPERTY(int cursorLine READ cursorLine WRITE setCursorLine NOTIFY cursorChanged)
+    Q_PROPERTY(int cursorColumn READ cursorColumn WRITE setCursorColumn NOTIFY cursorChanged)
+    Q_PROPERTY(int viewMode READ viewMode WRITE setViewMode NOTIFY viewModeChanged)
+    Q_PROPERTY(QString paletteId READ paletteId WRITE setPaletteId NOTIFY paletteChanged)
+    Q_PROPERTY(QString paletteLabel READ paletteLabel NOTIFY paletteChanged)
+    Q_PROPERTY(QVariantMap palette READ paletteMap NOTIFY paletteChanged)
+    Q_PROPERTY(bool scanlinesEnabled READ scanlinesEnabled WRITE setScanlinesEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool scrollSyncEnabled READ scrollSyncEnabled WRITE setScrollSyncEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY settingsChanged)
+    Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
+    Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
+    Q_PROPERTY(int matchCount READ matchCount NOTIFY findChanged)
+    Q_PROPERTY(int currentMatchIndex READ currentMatchIndex NOTIFY findChanged)
+    Q_PROPERTY(QString version READ version CONSTANT)
+
+public:
+    enum ViewMode {
+        EditOnly = 0,
+        SplitView = 1,
+        PreviewOnly = 2
+    };
+    Q_ENUM(ViewMode)
+
+    explicit Backend(Theme *theme = nullptr, FilePicker *filePicker = nullptr,
+                     bool persistSettings = true, QObject *parent = nullptr);
+    ~Backend() override;
+
+    QString text() const { return m_text; }
+    QString renderedHtml() const { return m_renderedHtml; }
+    QString filePath() const { return m_filePath; }
+    QString fileName() const;
+    bool modified() const { return m_text != m_savedText; }
+    int wordCount() const { return m_wordCount; }
+    int charCount() const { return m_charCount; }
+    int lineCount() const { return m_lineCount; }
+    int cursorLine() const { return m_cursorLine; }
+    int cursorColumn() const { return m_cursorColumn; }
+    int viewMode() const { return m_viewMode; }
+    QString paletteId() const { return m_palette.id; }
+    QString paletteLabel() const { return m_palette.label; }
+    QVariantMap paletteMap() const;
+    bool scanlinesEnabled() const { return m_scanlinesEnabled; }
+    bool scrollSyncEnabled() const { return m_scrollSyncEnabled; }
+    int fontSize() const { return m_fontSize; }
+    QString statusMessage() const { return m_statusMessage; }
+    bool statusIsError() const { return m_statusIsError; }
+    int matchCount() const { return m_matches.size(); }
+    int currentMatchIndex() const { return m_currentMatchIndex; }
+    QString version() const { return QStringLiteral("0.1.0"); }
+
+    PipPalette activePalette() const { return m_palette; }
+
+    void setCursorLine(int line);
+    void setCursorColumn(int column);
+    void setViewMode(int mode);
+    void setPaletteId(const QString &id);
+    void setScanlinesEnabled(bool enabled);
+    void setScrollSyncEnabled(bool enabled);
+    void setFontSize(int size);
+
+    // Invoked by QML to keep the backend text synchronized with raw TextEdit text
+    // without losing non-breaking spaces or mangling line separators.
+    Q_INVOKABLE void updateTextFromEditor(const QString &rawText);
+    Q_INVOKABLE void attachHighlighter(QObject *quickTextDocument);
+    Q_INVOKABLE void cyclePalette();
+    Q_INVOKABLE void zoomIn();
+    Q_INVOKABLE void zoomOut();
+    Q_INVOKABLE void zoomReset();
+
+    Q_INVOKABLE void newDocument();
+    Q_INVOKABLE void requestOpen();
+    Q_INVOKABLE bool openPath(const QString &path);
+    Q_INVOKABLE void save();
+    Q_INVOKABLE void saveAs();
+    Q_INVOKABLE bool saveToPath(const QString &path);
+    Q_INVOKABLE void openExternalLink(const QString &urlString);
+    Q_INVOKABLE void clearStatus();
+    Q_INVOKABLE void loadSampleDocument();
+
+    // Returns a minimal edit span {start, end, replacement, selStart, selEnd}
+    // so QML can apply formatting inside the editor's native undo stack.
+    Q_INVOKABLE QVariantMap computeFormatEdit(const QString &action, const QString &rawText,
+                                              int selStart, int selEnd) const;
+
+    // Find operations.
+    Q_INVOKABLE QVariantMap updateFind(const QString &query, bool caseSensitive, int fromPos = 0);
+    Q_INVOKABLE QVariantMap findNext(const QString &query, bool caseSensitive, int afterPos);
+    Q_INVOKABLE QVariantMap findPrev(const QString &query, bool caseSensitive, int beforePos);
+
+    // Used when saving/opening after an unsaved-changes confirmation dialog.
+    void loadInitialFile(const QString &path);
+    static QString normalizeRawText(const QString &rawText);
+    static QString defaultSampleDocument();
+    static PipPalette paletteForId(const QString &id, const Theme *theme);
+
+signals:
+    void textChanged();
+    void documentReplaced();
+    void renderedHtmlChanged();
+    void fileChanged();
+    void modifiedChanged();
+    void statsChanged();
+    void cursorChanged();
+    void viewModeChanged();
+    void paletteChanged();
+    void settingsChanged();
+    void statusChanged();
+    void findChanged();
+    void saveSucceeded();
+    void saveFailed(const QString &message);
+
+private:
+    void refreshPalette();
+    void recomputeStats();
+    void recomputePreview();
+    void setStatus(const QString &message, bool isError = false);
+    void saveSettings();
+    void loadSettings();
+    void rebuildMatches(const QString &query, bool caseSensitive);
+    QVariantMap matchResult(int index) const;
+
+    Theme *m_theme = nullptr;
+    FilePicker *m_filePicker = nullptr;
+    bool m_persistSettings = true;
+    QPointer<MarkdownHighlighter> m_highlighter;
+
+    QString m_text;
+    QString m_savedText;
+    QString m_filePath;
+    bool m_lastModified = false;
+    QString m_renderedHtml;
+    int m_wordCount = 0;
+    int m_charCount = 0;
+    int m_lineCount = 1;
+    int m_cursorLine = 1;
+    int m_cursorColumn = 1;
+
+    int m_viewMode = SplitView;
+    PipPalette m_palette;
+    QString m_paletteId = QStringLiteral("green");
+    bool m_scanlinesEnabled = true;
+    bool m_scrollSyncEnabled = true;
+    int m_fontSize = 14;
+
+    QString m_statusMessage;
+    bool m_statusIsError = false;
+    QTimer m_statusTimer;
+
+    QString m_lastQuery;
+    bool m_lastCaseSensitive = false;
+    QList<int> m_matches;
+    int m_currentMatchIndex = -1;
+    bool m_pendingSaveAndAction = false;
+};

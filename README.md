@@ -1,0 +1,51 @@
+# PipMark
+
+A Fallout Pip-Boy styled Markdown text editor with a live split view and a right-click icon menu covering Markdown formatting and edit actions.
+
+![PipMark screenshot](screenshot.png)
+
+## Features
+
+- **Pip-Boy 3000 CRT Aesthetic**: Monospace phosphor typography, stepped `EDIT | SPLIT | PREVIEW` tabs, recessed CRT bezel with corner ticks, optional horizontal scanlines, and live phosphor palettes (`PIP GREEN`, `NV AMBER`, `VAULT BLUE`, `CRT WHITE`, and `OMARCHY`).
+- **Right-Click Icon Menu (`[ MD TOOLKIT ]`)**: Right-click anywhere in the editor (or press `Ctrl+Shift+M` / click `MD +`) to open a compact vector icon palette for all 18 Markdown options (`H1`, `H2`, `H3`, Bold, Italic, Strikethrough, Highlight, Inline Code, Blockquote, Bullet List, Numbered List, Task Checklist, Code Block, Horizontal Rule, Link, Image, Table, Footnote) plus 6 edit icons (Undo, Redo, Cut, Copy, Paste, Select All), complete with a live hover readout showing name, syntax, and shortcut.
+- **Live Split View**: Draggable divider between the syntax-highlighted Markdown source editor (with wrap-aware line numbers) and the live styled RichText preview, with proportional scroll sync.
+- **Safe File Handling**: Native `xdg-desktop-portal` Open/Save dialogs, atomic saves via `QSaveFile`, raw-text preservation, and unsaved-changes confirmation.
+- **Find Bar**: Case-sensitive/insensitive search with live match count and next/previous wrapping.
+- **Localized**: Follows the Omarchy language live (English and Danish included, RTL mirroring supported).
+
+## Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| Right-Click | Open Markdown icon menu at pointer |
+| `Ctrl+Shift+M` | Open Markdown icon menu at cursor |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Edit / Split / Preview view |
+| `Ctrl+N` / `Ctrl+O` / `Ctrl+S` | New / Open / Save file |
+| `Ctrl+Shift+S` | Save file as… |
+| `Ctrl+F` (`F3` / `Shift+F3`) | Find in document (next / previous) |
+| `Ctrl+B` / `Ctrl+I` | Bold / Italic selection |
+| `Ctrl+Shift+X` | Strikethrough selection |
+| `` Ctrl+` `` | Inline code selection |
+| `Ctrl+K` | Insert Markdown link |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
+| `Ctrl+Shift+P` | Cycle phosphor palette |
+| `Ctrl+Shift+L` | Toggle CRT scanlines |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom text size / reset |
+| `F1` / `Ctrl+?` | Show or hide help overlay |
+| `Ctrl+Q` | Quit |
+
+Double-click the split divider to reset it to 50/50.
+
+## Build & Test
+
+```sh
+bin/build
+bin/test -V
+cmake --install build --prefix ~/.local
+```
+
+Run with an optional file path:
+
+```sh
+pipmark notes.md
+```

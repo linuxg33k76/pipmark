@@ -1,0 +1,545 @@
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "backend.h"
+#include "filepicker.h"
+#include "markdownrenderer.h"
+#include "theme.h"
+#include "translator.h"
+
+namespace {
+
+class FakeFilePicker : public FilePicker {
+    Q_OBJECT
+public:
+    explicit FakeFilePicker(QObject *parent = nullptr) : FilePicker(parent) {}
+    void openFile(const QString & = {}) override {
+        if (!nextOpen.isEmpty())
+            emit openSelected(QUrl::fromLocalFile(nextOpen));
+    }
+    void saveFile(const QUrl &) override {
+        if (!nextSave.isEmpty())
+            emit saveSelected(QUrl::fromLocalFile(nextSave));
+    }
+    QString nextOpen;
+    QString nextSave;
+};
+
+bool write(const QString &path, const QByteArray &contents) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+}
+
+int lines(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
+}
+
+QQuickItem *item(QQuickItem *from, const QString &name) {
+    for (auto *child : from->childItems()) {
+        if (child->objectName() == name)
+            return child;
+        if (auto *found = item(child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+QString fakeHyprctl(const QString &directory) {
+    const QString command = directory + "/hyprctl";
+    write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
+                       + "/response.json'\n");
+    QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    return command;
+}
+
+QJsonObject readCatalog(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+}
+
+QStringList placeholders(const QString &text) {
+    static const QRegularExpression placeholder("%L?(?:[1-9][0-9]?|n)");
+    QStringList found;
+    for (auto it = placeholder.globalMatch(text); it.hasNext();)
+        found << it.next().captured();
+    found.sort();
+    return found;
+}
+
+QMap<QString, bool> translatables(const QString &folder, QStringList *problems) {
+    QMap<QString, bool> found;
+    for (const QFileInfo &info : QDir(folder).entryInfoList({"*.qml", "*.js", "*.cpp", "*.h"}, QDir::Files)) {
+        QFile file(info.filePath());
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        const QString code = QString::fromUtf8(file.readAll());
+        qsizetype i = 0;
+        auto literal = [&](QString *text) {
+            const QChar quote = code[i++];
+            for (; i < code.size() && code[i] != quote; ++i) {
+                if (code[i] == '\\' && i + 1 < code.size()) {
+                    const QChar escaped = code[++i];
+                    const int digits = escaped == 'u' ? 4 : escaped == 'x' ? 2 : 0;
+                    bool hex = false;
+                    const ushort unit = code.mid(i + 1, digits).toUShort(&hex, 16);
+                    if (digits && hex) {
+                        *text += QChar(unit);
+                        i += digits;
+                    } else {
+                        *text += escaped == 'n' ? QChar('\n') : escaped == 't' ? QChar('\t') : escaped;
+                    }
+                } else {
+                    *text += code[i];
+                }
+            }
+            ++i;
+        };
+        auto skipSpace = [&] {
+            while (i < code.size() && code[i].isSpace())
+                ++i;
+        };
+        while (i < code.size()) {
+            const QChar c = code[i];
+            if (code.mid(i, 2) == "//") {
+                i = code.indexOf('\n', i);
+                if (i < 0)
+                    break;
+            } else if (code.mid(i, 2) == "/*") {
+                i = code.indexOf("*/", i + 2);
+                if (i < 0)
+                    break;
+                i += 2;
+            } else if (c == '"' || c == '\'') {
+                QString skipped;
+                literal(&skipped);
+            } else if (c.isLetter() || c == '_') {
+                const qsizetype start = i;
+                while (i < code.size() && (code[i].isLetterOrNumber() || code[i] == '_'))
+                    ++i;
+                const QString word = code.mid(start, i - start);
+                skipSpace();
+                if ((word != "qsTr" && word != "tr") || i >= code.size() || code[i] != '(')
+                    continue;
+                ++i;
+                skipSpace();
+                if (i >= code.size() || (code[i] != '"' && code[i] != '\'')) {
+                    *problems << info.fileName() + ": not a literal: " + code.mid(start, 40);
+                    continue;
+                }
+                QString text;
+                do {
+                    literal(&text);
+                    skipSpace();
+                } while (i < code.size() && code[i] == '"');
+                int depth = 0, commas = 0;
+                while (i < code.size()) {
+                    const QChar d = code[i];
+                    if (d == '"' || d == '\'') {
+                        QString skipped;
+                        literal(&skipped);
+                        continue;
+                    }
+                    if (d == '(' || d == '[' || d == '{')
+                        ++depth;
+                    else if ((d == ')' || d == ']' || d == '}') && depth-- == 0)
+                        break;
+                    else if (d == ',' && depth == 0)
+                        ++commas;
+                    ++i;
+                }
+                found[text] = found.value(text) || commas >= 2;
+            } else {
+                ++i;
+            }
+        }
+    }
+    return found;
+}
+
+} // namespace
+
+class PipMarkTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() { QQuickStyle::setStyle("Material"); }
+
+    void backendFileRoundTripAndDirtyTracking() {
+        QTemporaryDir dir;
+        auto *picker = new FakeFilePicker;
+        Backend backend(nullptr, picker, false);
+        picker->setParent(&backend);
+
+        const QString docPath = dir.filePath("note.md");
+        QVERIFY(write(docPath, "Hello\xC2\xA0World\nLine 2\n"));
+        QVERIFY(backend.openPath(docPath));
+        QCOMPARE(backend.fileName(), QString("note.md"));
+        QVERIFY(!backend.modified());
+        QVERIFY(backend.text().contains(QChar(0x00A0)));
+
+        const QString original = backend.text();
+        backend.updateTextFromEditor(original + "Extra");
+        QVERIFY(backend.modified());
+
+        // Reverting to the exact saved text clears modified state.
+        backend.updateTextFromEditor(original);
+        QVERIFY(!backend.modified());
+
+        backend.updateTextFromEditor("# Saved\nContent\xC2\xA0stays");
+        const QString savePath = dir.filePath("out.md");
+        picker->nextSave = savePath;
+        backend.saveAs();
+        QVERIFY(!backend.modified());
+        QCOMPARE(backend.filePath(), QFileInfo(savePath).absoluteFilePath());
+
+        QFile saved(savePath);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(saved.readAll()), QString("# Saved\nContent\xC2\xA0stays"));
+    }
+
+    void markdownRendererCoversElementsAndEscapesHtml() {
+        const PipPalette p = Backend::paletteForId("green", nullptr);
+        const QString md = QStringLiteral(
+            "# Title\n\n"
+            "Text with **bold**, *italic*, ~~strike~~, ==mark==, `code`, "
+            "[link](https://example.com), ![img](a.png), and <script>alert(1)</script>.\n\n"
+            "> Quoted line\n\n"
+            "- [x] Done task\n"
+            "- [ ] Open task\n"
+            "- Bullet\n\n"
+            "1. First\n"
+            "2. Second\n\n"
+            "| A | B |\n| :--- | ---: |\n| 1 | 2 |\n\n"
+            "```sh\necho <hi>\n```\n\n"
+            "---\n\n"
+            "Ref[^1]\n\n"
+            "[^1]: Footnote body\n");
+        const QString html = MarkdownRenderer::render(md, p, 14);
+        QVERIFY(html.contains("Title"));
+        QVERIFY(html.contains("<b style="));
+        QVERIFY(html.contains("<i>italic</i>"));
+        QVERIFY(html.contains("<s style="));
+        QVERIFY(html.contains("mark"));
+        QVERIFY(html.contains("<code style="));
+        QVERIFY(html.contains("href=\"https://example.com\""));
+        QVERIFY(html.contains("[IMG: img]"));
+        QVERIFY(!html.contains("<script>"));
+        QVERIFY(html.contains("&lt;script&gt;"));
+        QVERIFY(html.contains("[X]"));
+        QVERIFY(html.contains("[ ]"));
+        QVERIFY(html.contains("<th align=\"left\""));
+        QVERIFY(html.contains("<td align=\"right\""));
+        QVERIFY(html.contains("&lt;hi&gt;"));
+        QVERIFY(html.contains("Footnote body"));
+    }
+
+    void formatEditsWrapUnwrapAndToggleLines() {
+        Backend backend(nullptr, nullptr, false);
+
+        // Bold wrap then unwrap.
+        auto wrap = backend.computeFormatEdit("bold", "hello world", 6, 11);
+        QCOMPARE(wrap.value("replacement").toString(), QString("**world**"));
+
+        auto unwrap = backend.computeFormatEdit("bold", "hello **world**", 8, 13);
+        QCOMPARE(unwrap.value("start").toInt(), 6);
+        QCOMPARE(unwrap.value("end").toInt(), 15);
+        QCOMPARE(unwrap.value("replacement").toString(), QString("world"));
+
+        // Heading switch and toggle off.
+        auto h1 = backend.computeFormatEdit("h1", "hello", 0, 0);
+        QCOMPARE(h1.value("replacement").toString(), QString("# hello"));
+        auto h2 = backend.computeFormatEdit("h2", "# hello", 0, 0);
+        QCOMPARE(h2.value("replacement").toString(), QString("## hello"));
+        auto h2Off = backend.computeFormatEdit("h2", "## hello", 0, 0);
+        QCOMPARE(h2Off.value("replacement").toString(), QString("hello"));
+
+        // Multi-line task list and numbered list.
+        auto tasks = backend.computeFormatEdit("task", "one\ntwo", 0, 7);
+        QCOMPARE(tasks.value("replacement").toString(), QString("- [ ] one\n- [ ] two"));
+        auto numbered = backend.computeFormatEdit("number", "one\ntwo", 0, 7);
+        QCOMPARE(numbered.value("replacement").toString(), QString("1. one\n2. two"));
+
+        // Link, image, table, codeblock, rule, footnote.
+        QVERIFY(backend.computeFormatEdit("link", "docs", 0, 4).value("replacement").toString().startsWith("[docs]("));
+        QVERIFY(backend.computeFormatEdit("image", "", 0, 0).value("replacement").toString().startsWith("!["));
+        QVERIFY(backend.computeFormatEdit("table", "", 0, 0).value("replacement").toString().contains("| Column A |"));
+        QVERIFY(backend.computeFormatEdit("codeblock", "ls", 0, 2).value("replacement").toString().contains("```sh\nls\n```"));
+        QVERIFY(backend.computeFormatEdit("rule", "abc", 3, 3).value("replacement").toString().contains("---"));
+        QVERIFY(backend.computeFormatEdit("footnote", "note", 4, 4).value("replacement").toString().contains("[^1]"));
+    }
+
+    void findSearchesAndWrapsAround() {
+        Backend backend(nullptr, nullptr, false);
+        backend.updateTextFromEditor("Alpha beta alpha ALPHA");
+
+        auto r1 = backend.updateFind("alpha", false, 0);
+        QVERIFY(r1.value("found").toBool());
+        QCOMPARE(backend.matchCount(), 3);
+        QCOMPARE(r1.value("start").toInt(), 0);
+
+        auto r2 = backend.findNext("alpha", false, 0);
+        QCOMPARE(r2.value("start").toInt(), 11);
+
+        auto r3 = backend.findPrev("alpha", false, 0);
+        QCOMPARE(r3.value("start").toInt(), 17);
+
+        auto cs = backend.updateFind("alpha", true, 0);
+        QVERIFY(cs.value("found").toBool());
+        QCOMPARE(backend.matchCount(), 1);
+        QCOMPARE(cs.value("start").toInt(), 11);
+    }
+
+    void paletteCyclesAndFollowsOmarchyTheme() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "accent = \"#112233\"\nbg = \"#fafafa\"\nforeground = \"#202020\"\n"));
+        Theme theme(dir.path());
+        Backend backend(&theme, nullptr, false);
+
+        QCOMPARE(backend.paletteId(), QString("green"));
+        backend.cyclePalette();
+        QCOMPARE(backend.paletteId(), QString("amber"));
+        backend.setPaletteId("omarchy");
+        QCOMPARE(backend.paletteMap().value("screenBg").value<QColor>(), QColor("#fafafa"));
+        QCOMPARE(backend.paletteMap().value("accent").value<QColor>(), QColor("#112233"));
+    }
+
+    void themeFallsBack() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QColor("black"));
+        QVERIFY(!theme.light());
+        QCOMPARE(theme.radius(), 0);
+    }
+
+    void themeReadsThePalette() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "mode = \"light\"\n"
+                                                         "theme_type = \"dark\"\n"
+                                                         "accent = \"#112233\"\n"
+                                                         "bg = #fafafa # paper\n"
+                                                         "foreground = '#202020'\n"
+                                                         "color1 = \"#aa0000\"\n"));
+
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        QCOMPARE(theme.accentForeground(), QColor("white"));
+        QCOMPARE(theme.background(), QColor("#fafafa"));
+        QCOMPARE(theme.foreground(), QColor("#202020"));
+        QCOMPARE(theme.colors().value("red").value<QColor>(), QColor("#aa0000"));
+        QVERIFY(theme.light());
+    }
+
+    void themeAsksHyprlandAgainOnlyWhenItReloads() {
+        QTemporaryDir dir, hypr;
+        const QString command = fakeHyprctl(hypr.path());
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
+        QLocalServer events;
+        QVERIFY(events.listen(hypr.filePath("events.sock")));
+
+        Theme theme(dir.path(), nullptr, command, events.fullServerName());
+        QTRY_VERIFY(events.hasPendingConnections());
+        QLocalSocket *hyprland = events.nextPendingConnection();
+        QTRY_COMPARE(lines(hypr.filePath("calls")), 2);
+        QTRY_COMPARE(theme.radius(), 4);
+
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":10}"));
+        QTest::qWait(300);
+        QCOMPARE(lines(hypr.filePath("calls")), 2);
+        hyprland->write("activewindow>>kitty,~\nconfigrel");
+        hyprland->flush();
+        QTest::qWait(100);
+        QCOMPARE(lines(hypr.filePath("calls")), 2);
+        hyprland->write("oaded>>\n");
+        QTRY_COMPARE(theme.radius(), 10);
+        QCOMPARE(lines(hypr.filePath("calls")), 3);
+    }
+
+    void translatorFallsBackToEnglish() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("en"));
+        QVERIFY(translator.translate("Main", "Save").isNull());
+    }
+
+    void translatorFollowsTheLanguageFile() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/language", "pt-BR\n"));
+        QVERIFY(write(dir.path() + "/pt.json", R"({"Save": "Guardar", "Open": "Abrir"})"));
+        QVERIFY(write(dir.path() + "/pt-BR.json", R"({"Save": "Salvar"})"));
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("pt-BR"));
+        QCOMPARE(translator.translate("Main", "Save"), QString("Salvar"));
+        QCOMPARE(translator.translate("Main", "Open"), QString("Abrir"));
+        QVERIFY(translator.translate("Main", "Quit").isNull());
+    }
+
+    void englishCatalogListsEveryString() {
+        const QString sources = QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath();
+        QStringList problems;
+        const QMap<QString, bool> used = translatables(sources, &problems);
+        const QJsonObject english = readCatalog(sources + "/i18n/en.json");
+        for (auto it = used.begin(); it != used.end(); ++it) {
+            const QJsonValue value = english.value(it.key());
+            if (value.isUndefined())
+                problems << "missing from en.json: " + it.key();
+            else if (it.value() && (value.toObject().keys() != QStringList{"one", "other"}
+                                    || value.toObject().value("other").toString() != it.key()))
+                problems << "counted, so needs its one and other forms: " + it.key();
+            else if (!it.value() && value.toString() != it.key())
+                problems << "should be itself: " + it.key();
+        }
+        for (const QString &key : english.keys())
+            if (!used.contains(key))
+                problems << "in en.json but no source translates it: " + key;
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void catalogsMatchTheEnglishOne() {
+        const QString folder = QFileInfo(QFINDTESTDATA("../src/i18n/en.json")).absolutePath();
+        const QJsonObject english = readCatalog(folder + "/en.json");
+        QStringList problems;
+        for (const QFileInfo &file : QDir(folder).entryInfoList({"*.json"}, QDir::Files)) {
+            const QString code = file.completeBaseName();
+            const QJsonObject catalog = readCatalog(file.filePath());
+            if (catalog.isEmpty())
+                problems << code + ": not a JSON object, or empty";
+            QSet<QString> categories{"other", Translator::pluralCategory(code, 1000000)};
+            for (long long n = 0; n <= 1000; ++n)
+                categories << Translator::pluralCategory(code, n);
+            for (auto it = catalog.begin(); it != catalog.end(); ++it) {
+                const QString where = code + ": " + it.key() + ": ";
+                const QJsonValue source = english.value(it.key());
+                if (source.isUndefined()) {
+                    problems << where + "not in en.json";
+                } else if (source.isString()) {
+                    if (!it.value().isString() || it.value().toString().isEmpty())
+                        problems << where + "needs a translation";
+                    else if (placeholders(it.value().toString()) != placeholders(it.key()))
+                        problems << where + "has other placeholders than the English";
+                } else {
+                    const QJsonObject forms = it.value().toObject();
+                    const QStringList wanted = placeholders(source.toObject().value("other").toString());
+                    for (const QString &category : categories)
+                        if (forms.value(category).toString().isEmpty())
+                            problems << where + "needs its " + category + " form";
+                    for (auto form = forms.begin(); form != forms.end(); ++form) {
+                        const QStringList has = placeholders(form.value().toString());
+                        QStringList needed = wanted;
+                        if (form.key() != "other")
+                            needed.removeIf([&](const QString &p) { return p.endsWith('n') && !has.contains(p); });
+                        if (has != needed)
+                            problems << where + form.key() + " has other placeholders than the English";
+                    }
+                }
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void windowSplitViewIconMenuAndShortcutsWork() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(&theme, nullptr, false);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // Default is Split View: both editor and preview panes visible.
+        auto *editorPane = item(window->contentItem(), "editorPane");
+        auto *previewPane = item(window->contentItem(), "previewPane");
+        QVERIFY(editorPane && previewPane);
+        QVERIFY(editorPane->isVisible());
+        QVERIFY(previewPane->isVisible());
+
+        // Mode switching via shortcuts.
+        QTest::keyClick(window, Qt::Key_1, Qt::ControlModifier);
+        QTRY_VERIFY(editorPane->isVisible() && !previewPane->isVisible());
+        QTest::keyClick(window, Qt::Key_3, Qt::ControlModifier);
+        QTRY_VERIFY(!editorPane->isVisible() && previewPane->isVisible());
+        QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
+        QTRY_VERIFY(editorPane->isVisible() && previewPane->isVisible());
+
+        // Clear doc and right-click inside editor to open the icon context menu.
+        backend.newDocument();
+        QTRY_COMPARE(backend.text(), QString(""));
+        auto *editor = item(window->contentItem(), "markdownEditor");
+        QVERIFY(editor);
+        const QPointF editorPt = editor->mapToScene(QPointF(40, 40));
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, editorPt.toPoint());
+
+        auto *menu = window->findChild<QObject *>("markdownIconMenu");
+        QVERIFY(menu);
+        QTRY_VERIFY(menu->property("opened").toBool());
+
+        // All 18 Markdown option icons should exist inside the popup contentItem.
+        auto *menuContent = menu->property("contentItem").value<QQuickItem *>();
+        QVERIFY(menuContent);
+        const QStringList expectedIcons = {
+            "h1", "h2", "h3", "bold", "italic", "strike", "highlight", "code",
+            "quote", "bullet", "number", "task", "codeblock", "rule", "link",
+            "image", "table", "footnote"
+        };
+        for (const QString &id : expectedIcons) {
+            QVERIFY2(item(menuContent, "mdAction_" + id) != nullptr, qPrintable("Missing icon: " + id));
+        }
+
+        // Click Bold icon and verify both source text and rendered HTML update!
+        auto *boldTile = item(menuContent, "mdAction_bold");
+        const QPointF boldPt = boldTile->mapToScene(QPointF(boldTile->width() / 2, boldTile->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, boldPt.toPoint());
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QTRY_COMPARE(backend.text(), QString("**bold text**"));
+        QVERIFY(backend.renderedHtml().contains("bold text"));
+
+        // Cycle palette.
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(backend.paletteId(), QString("amber"));
+
+        // Help dialog opens on F1 and closes on Escape.
+        auto *help = window->findChild<QObject *>("helpDialog");
+        QVERIFY(help);
+        QTest::keyClick(window, Qt::Key_F1);
+        QTRY_VERIFY(help->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+};
+
+QTEST_MAIN(PipMarkTests)
+#include "pipmark_tests.moc"

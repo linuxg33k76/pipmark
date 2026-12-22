@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="2" y="2" width="60" height="60" rx="8" fill="#0c120e" stroke="#18f246" stroke-width="2.5"/>
+  <rect x="7" y="8" width="50" height="44" rx="4" fill="#041007" stroke="#146e26" stroke-width="1.5"/>
+  <g stroke="#18f246" stroke-opacity="0.16" stroke-width="1">
+    <line x1="8" y1="14" x2="56" y2="14"/>
+    <line x1="8" y1="20" x2="56" y2="20"/>
+    <line x1="8" y1="26" x2="56" y2="26"/>
+    <line x1="8" y1="32" x2="56" y2="32"/>
+    <line x1="8" y1="38" x2="56" y2="38"/>
+    <line x1="8" y1="44" x2="56" y2="44"/>
+  </g>
+  <path d="M14 40V22l8 10 8-10v18" fill="none" stroke="#85ff9d" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M43 21v18m-6-6 6 6 6-6" fill="none" stroke="#ffc145" stroke-width="3.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <circle cx="12" cy="56.5" r="2" fill="#18f246"/>
+  <rect x="20" y="55" width="24" height="3" rx="1" fill="#146e26"/>
+  <circle cx="52" cy="56.5" r="2" fill="#ffc145"/>
+</svg>

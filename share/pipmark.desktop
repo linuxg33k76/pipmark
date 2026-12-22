@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=PipMark
+Comment=Fallout Pip-Boy styled Markdown editor with split view and icon context menu
+Comment[da]=Fallout Pip-Boy-inspireret Markdown-editor med delt visning og ikonmenu
+Exec=pipmark %f
+Icon=pipmark
+Terminal=false
+Categories=Utility;TextEditor;Office;
+MimeType=text/markdown;text/plain;
+StartupWMClass=pipmark

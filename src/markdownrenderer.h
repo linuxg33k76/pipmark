@@ -1,0 +1,31 @@
+#pragma once
+
+#include <QColor>
+#include <QString>
+
+// Color palette shared by the QML chrome, syntax highlighter, and HTML preview.
+struct PipPalette {
+    QString id;
+    QString label;
+    QColor screenBg;      // Deep CRT screen background
+    QColor surfaceBg;     // Elevated panels, code blocks, menus
+    QColor bezelBg;       // Outer metallic Pip-Boy frame
+    QColor fg;            // Primary phosphor text
+    QColor fgBright;      // Headings, bold, active states
+    QColor fgDim;         // Muted text, markdown markers, line numbers
+    QColor border;        // Phosphor hairlines and boxes
+    QColor borderBright;  // Focused / active border
+    QColor selectionBg;   // Selection & active row fill
+    QColor accent;        // Warning / links / highlights (amber on green CRT)
+    QColor accentFg;      // Readable text on accent fill
+    QColor codeBg;        // Inline and fenced code background
+    bool light = false;
+};
+
+// Converts Markdown to Qt RichText HTML styled with the active Pip-Boy palette.
+// Uses HTML tables and inline styles that render predictably in Qt Quick's
+// TextEdit RichText engine.
+class MarkdownRenderer {
+public:
+    static QString render(const QString &markdown, const PipPalette &palette, int fontSize = 14);
+};
