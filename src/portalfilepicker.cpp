@@ -7,6 +7,7 @@
 #include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QRandomGenerator>
@@ -123,7 +124,9 @@ void PortalFilePicker::openFile(const QString &folder) {
 }
 
 void PortalFilePicker::saveFile(const QUrl &suggestedUrl) {
-    const QString fallbackName = tr("Untitled") + QStringLiteral(".md");
+    const QString fallbackName =
+        QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HHmmss"))
+        + QStringLiteral(".md");
     const QFileInfo target(suggestedUrl.isLocalFile()
                                ? suggestedUrl.toLocalFile()
                                : QDir::home().filePath(fallbackName));

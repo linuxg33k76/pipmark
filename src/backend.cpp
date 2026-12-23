@@ -313,9 +313,13 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QOb
 
 Backend::~Backend() = default;
 
+QString Backend::defaultNewFileName(const QDateTime &timestamp) {
+    return timestamp.toString(QStringLiteral("yyyy-MM-dd_HHmmss")) + QStringLiteral(".md");
+}
+
 QString Backend::fileName() const {
     if (m_filePath.isEmpty())
-        return tr("untitled.md");
+        return m_defaultFileName.isEmpty() ? defaultNewFileName() : m_defaultFileName;
     return QFileInfo(m_filePath).fileName();
 }
 
@@ -602,6 +606,7 @@ void Backend::attachHighlighter(QObject *quickTextDocument) {
 void Backend::newDocument() {
     m_autosaveTimer.stop();
     m_filePath.clear();
+    m_defaultFileName = defaultNewFileName();
     m_text.clear();
     m_savedText.clear();
     m_lastModified = false;
@@ -622,6 +627,7 @@ void Backend::newDocument() {
 void Backend::loadSampleDocument() {
     m_autosaveTimer.stop();
     m_filePath.clear();
+    m_defaultFileName = defaultNewFileName();
     m_text = defaultSampleDocument();
     m_savedText = m_text;
     m_lastModified = false;
@@ -686,8 +692,9 @@ void Backend::save() {
 }
 
 void Backend::saveAs() {
+    const QString suggestedName = m_defaultFileName.isEmpty() ? defaultNewFileName() : m_defaultFileName;
     const QUrl suggested = m_filePath.isEmpty()
-        ? QUrl::fromLocalFile(QDir::home().filePath(QStringLiteral("field-log.md")))
+        ? QUrl::fromLocalFile(QDir::home().filePath(suggestedName))
         : QUrl::fromLocalFile(m_filePath);
     m_filePicker->saveFile(suggested);
 }

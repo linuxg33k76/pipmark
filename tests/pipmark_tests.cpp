@@ -31,12 +31,14 @@ public:
         if (!nextOpen.isEmpty())
             emit openSelected(QUrl::fromLocalFile(nextOpen));
     }
-    void saveFile(const QUrl &) override {
+    void saveFile(const QUrl &suggestedUrl) override {
+        lastSuggestedUrl = suggestedUrl;
         if (!nextSave.isEmpty())
             emit saveSelected(QUrl::fromLocalFile(nextSave));
     }
     QString nextOpen;
     QString nextSave;
+    QUrl lastSuggestedUrl;
 };
 
 bool write(const QString &path, const QByteArray &contents) {
@@ -555,6 +557,23 @@ private slots:
         QVERIFY(backend.renderedHtml().contains("shot.png"));
     }
 
+    void defaultNewFileNameUsesTimestampFormat() {
+        const QDateTime fixed(QDate(2026, 12, 23), QTime(7, 21, 5));
+        QCOMPARE(Backend::defaultNewFileName(fixed), QString("2026-12-23_072105.md"));
+
+        auto *picker = new FakeFilePicker;
+        Backend backend(nullptr, picker, false);
+        picker->setParent(&backend);
+
+        static const QRegularExpression stampRe("^\\d{4}-\\d{2}-\\d{2}_\\d{6}\\.md$");
+        backend.newDocument();
+        QVERIFY2(stampRe.match(backend.fileName()).hasMatch(), qPrintable(backend.fileName()));
+
+        picker->nextSave.clear();
+        backend.saveAs();
+        QCOMPARE(QFileInfo(picker->lastSuggestedUrl.toLocalFile()).fileName(), backend.fileName());
+    }
+
     void proofreaderMasksMarkdownAndDetectsGrammar() {
         const QString md = QStringLiteral(
             "This is the the test with a apple and an cat.\n"
@@ -730,6 +749,23 @@ private slots:
         // Cycle palette.
         QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_COMPARE(backend.paletteId(), QString("amber"));
+
+        // Adding newlines past the bottom of the editor scrolls the cursor into view.
+        auto *editorFlick = item(window->contentItem(), "editorFlick");
+        QVERIFY(editorFlick);
+        backend.newDocument();
+        QTRY_COMPARE(backend.text(), QString(""));
+        editor->forceActiveFocus();
+        for (int i = 0; i < 60; ++i)
+            QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(editorFlick->property("contentY").toReal() > 0.0);
+        const QRectF cursorRect = editor->property("cursorRectangle").toRectF();
+        const qreal viewTop = editorFlick->property("contentY").toReal();
+        const qreal viewBottom = viewTop + editorFlick->height();
+        QVERIFY2(cursorRect.y() >= viewTop && cursorRect.y() + cursorRect.height() <= viewBottom,
+                 qPrintable(QString("cursor [%1..%2] outside view [%3..%4]")
+                                .arg(cursorRect.y()).arg(cursorRect.y() + cursorRect.height())
+                                .arg(viewTop).arg(viewBottom)));
 
         // Help dialog opens on F1 and closes on Escape.
         auto *help = window->findChild<QObject *>("helpDialog");

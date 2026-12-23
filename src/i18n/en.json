@@ -162,7 +162,6 @@
   "Undo": "Undo",
   "Undo / Redo edit": "Undo / Redo edit",
   "Unknown word \"%1\"": "Unknown word \"%1\"",
-  "Untitled": "Untitled",
   "Use \"a\" before \"%1\"": "Use \"a\" before \"%1\"",
   "Use \"an\" before \"%1\"": "Use \"an\" before \"%1\"",
   "User dictionary": "User dictionary",
@@ -177,6 +176,5 @@
   "[ SPELL ]": "[ SPELL ]",
   "[ SRC // MARKDOWN ]": "[ SRC // MARKDOWN ]",
   "[ WARNING // UNSAVED DATA ]": "[ WARNING // UNSAVED DATA ]",
-  "[MOD]": "[MOD]",
-  "untitled.md": "untitled.md"
+  "[MOD]": "[MOD]"
 }

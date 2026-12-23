@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QObject>
 #include <QPointer>
 #include <QTimer>
@@ -165,6 +166,7 @@ public:
     void loadInitialFile(const QString &path);
     static QString normalizeRawText(const QString &rawText);
     static QString defaultSampleDocument();
+    static QString defaultNewFileName(const QDateTime &timestamp = QDateTime::currentDateTime());
     static PipPalette paletteForId(const QString &id, const Theme *theme);
 
 signals:
@@ -207,6 +209,7 @@ private:
     QString m_text;
     QString m_savedText;
     QString m_filePath;
+    QString m_defaultFileName;
     bool m_lastModified = false;
     QString m_renderedHtml;
     int m_wordCount = 0;

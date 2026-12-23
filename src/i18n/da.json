@@ -153,7 +153,6 @@
   "Undo": "Fortryd",
   "Undo / Redo edit": "Fortryd / gentag ændring",
   "Unknown word \"%1\"": "Ukendt ord \"%1\"",
-  "Untitled": "Unavngivet",
   "Use \"a\" before \"%1\"": "Brug \"a\" før \"%1\"",
   "Use \"an\" before \"%1\"": "Brug \"an\" før \"%1\"",
   "User dictionary": "Brugerordbog",
@@ -168,6 +167,5 @@
   "[ SPELL ]": "[ STAVNING ]",
   "[ SRC // MARKDOWN ]": "[ KILDE // MARKDOWN ]",
   "[ WARNING // UNSAVED DATA ]": "[ ADVARSEL // UGEMTE DATA ]",
-  "[MOD]": "[ÆNDRET]",
-  "untitled.md": "unavngivet.md"
+  "[MOD]": "[ÆNDRET]"
 }

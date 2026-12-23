@@ -38,6 +38,8 @@ ApplicationWindow {
         editor.text = backend.text
         loadingEditorText = false
         editor.cursorPosition = 0
+        editorFlick.contentY = 0
+        previewFlick.contentY = 0
         updateCursorStats()
     }
 
@@ -150,12 +152,18 @@ ApplicationWindow {
     }
 
     function scrollCursorIntoView() {
-        var r = editor.positionToRectangle(editor.cursorPosition)
-        var pad = 40
-        if (r.y < editorFlick.contentY + pad) {
-            editorFlick.contentY = Math.max(0, r.y - pad)
-        } else if (r.y + r.height > editorFlick.contentY + editorFlick.height - pad) {
-            editorFlick.contentY = Math.max(0, r.y + r.height + pad - editorFlick.height)
+        if (win.loadingEditorText)
+            return
+        const r = editor.cursorRectangle
+        if (r.height <= 0)
+            return
+        const topPad = 24
+        const bottomPad = 28
+        const maxScroll = Math.max(0, editorFlick.contentHeight - editorFlick.height)
+        if (r.y < editorFlick.contentY + topPad) {
+            editorFlick.contentY = Math.max(0, Math.min(maxScroll, r.y - topPad))
+        } else if (r.y + r.height > editorFlick.contentY + editorFlick.height - bottomPad) {
+            editorFlick.contentY = Math.max(0, Math.min(maxScroll, r.y + r.height + bottomPad - editorFlick.height))
         }
     }
 
@@ -816,6 +824,7 @@ ApplicationWindow {
 
                                 Flickable {
                                     id: editorFlick
+                                    objectName: "editorFlick"
                                     x: gutter.width
                                     y: 0
                                     width: parent.width - gutter.width
@@ -887,11 +896,19 @@ ApplicationWindow {
                                             if (!win.loadingEditorText) {
                                                 backend.updateTextFromEditor(text)
                                                 win.updateCursorStats()
+                                                Qt.callLater(win.scrollCursorIntoView)
                                             }
                                         }
 
                                         onCursorPositionChanged: {
                                             win.updateCursorStats()
+                                            if (!win.loadingEditorText && editor.activeFocus)
+                                                Qt.callLater(win.scrollCursorIntoView)
+                                        }
+
+                                        onCursorRectangleChanged: {
+                                            if (!win.loadingEditorText && editor.activeFocus)
+                                                Qt.callLater(win.scrollCursorIntoView)
                                         }
 
                                         // Right-click opens the full Markdown Icon Menu right at the pointer
