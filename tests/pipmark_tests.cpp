@@ -828,6 +828,90 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
+
+    void cursorStaysVisibleWhenClickingLines() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        auto *proof = new Proofreader(dir.filePath("dict.txt"));
+        Backend backend(&theme, nullptr, false, nullptr, proof);
+        proof->setParent(&backend);
+
+        const QString docPath = dir.filePath("click_test.md");
+        QVERIFY(write(docPath,
+            "# Heading One\n\n"
+            "Regular paragraph line here.\n"
+            "Another line with **bold** and ==highlight== text.\n\n"
+            "## Second Heading\n\n"
+            "- Item one\n- Item two\n"));
+        QVERIFY(backend.openPath(docPath));
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *editor = item(window->contentItem(), "markdownEditor");
+        auto *preview = item(window->contentItem(), "previewPaneText");
+        QVERIFY(editor && preview);
+
+        auto *cur = item(editor, "pipCursor");
+        QVERIFY(cur);
+        QVERIFY(editor->hasActiveFocus());
+        QVERIFY(cur->isVisible());
+        QCOMPARE(cur->opacity(), 1.0);
+        QVERIFY(cur->z() > 0.0);
+        QVERIFY(cur->width() >= 3.0);
+
+        // Click into preview to steal focus, then click back onto line 3 during blink off-phase.
+        const QPoint previewPt = preview->mapToScene(QPointF(40, 40)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, previewPt);
+        QTRY_VERIFY(!editor->hasActiveFocus());
+        QTRY_VERIFY(!cur->isVisible());
+
+        const QPoint line3Pt = editor->mapToScene(QPointF(80, 62)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, line3Pt);
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QVERIFY(cur->isVisible());
+        QCOMPARE(cur->opacity(), 1.0);
+
+        // Wait until the blink cycle fades the cursor out, then click another line
+        // and verify it immediately snaps back to full opacity 1.0 and stays visible.
+        QTRY_VERIFY_WITH_TIMEOUT(cur->opacity() < 0.5, 1500);
+        const QPoint line4Pt = editor->mapToScene(QPointF(90, 82)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, line4Pt);
+        QTRY_COMPARE(cur->opacity(), 1.0);
+        QVERIFY(cur->isVisible());
+        QVERIFY(editor->hasActiveFocus());
+
+        // Clicking the exact same position during blink-off also resets opacity to 1.0.
+        QTRY_VERIFY_WITH_TIMEOUT(cur->opacity() < 0.5, 1500);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, line4Pt);
+        QTRY_COMPARE(cur->opacity(), 1.0);
+        QVERIFY(cur->isVisible());
+
+        // Open and dismiss right-click menu by clicking outside on a line in the editor.
+        const QPoint rcPt = editor->mapToScene(QPointF(60, 80)).toPoint();
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, rcPt);
+        auto *menu = window->findChild<QObject *>("markdownIconMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        const QPoint outsidePt = editor->mapToScene(QPointF(300, 200)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, outsidePt);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QVERIFY(cur->isVisible());
+        QCOMPARE(cur->opacity(), 1.0);
+
+        QCoreApplication::removeTranslator(&translator);
+    }
 };
 
 QTEST_MAIN(PipMarkTests)

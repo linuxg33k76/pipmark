@@ -32,6 +32,7 @@ ApplicationWindow {
     property bool findOpen: false
     property bool findCaseSensitive: false
     property bool proofPanelOpen: false
+    signal cursorClickReset()
 
     function syncEditorFromBackend() {
         loadingEditorText = true
@@ -877,18 +878,52 @@ ApplicationWindow {
 
                                         cursorDelegate: Rectangle {
                                             id: pipCursor
-                                            width: Math.max(2, Math.floor(editor.font.pixelSize * 0.14))
+                                            objectName: "pipCursor"
+                                            z: 10
+                                            width: Math.max(3, Math.round(editor.font.pixelSize * 0.2))
                                             color: p.fgBright
                                             visible: editor.activeFocus
 
-                                            SequentialAnimation on opacity {
-                                                running: editor.activeFocus
+                                            // Subtle dark halo keeps the caret clearly visible even on top
+                                            // of bright ==highlight== bands and selection fills.
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                anchors.margins: -1
+                                                z: -1
+                                                color: "transparent"
+                                                border.color: p.light ? Qt.rgba(1, 1, 1, 0.7) : Qt.rgba(0, 0, 0, 0.75)
+                                                border.width: 1
+                                            }
+
+                                            function resetBlink() {
+                                                blinkAnim.stop()
+                                                pipCursor.opacity = 1.0
+                                                if (editor.activeFocus)
+                                                    blinkAnim.start()
+                                            }
+
+                                            SequentialAnimation {
+                                                id: blinkAnim
                                                 loops: Animation.Infinite
-                                                NumberAnimation { to: 1.0; duration: 0 }
-                                                PauseAnimation { duration: 530 }
-                                                NumberAnimation { to: 0.15; duration: 80 }
-                                                PauseAnimation { duration: 420 }
-                                                NumberAnimation { to: 1.0; duration: 80 }
+                                                PauseAnimation { duration: 550 }
+                                                NumberAnimation { target: pipCursor; property: "opacity"; to: 0.0; duration: 60 }
+                                                PauseAnimation { duration: 400 }
+                                                NumberAnimation { target: pipCursor; property: "opacity"; to: 1.0; duration: 60 }
+                                            }
+
+                                            Component.onCompleted: resetBlink()
+
+                                            Connections {
+                                                target: editor
+                                                function onActiveFocusChanged() { pipCursor.resetBlink() }
+                                                function onCursorPositionChanged() { pipCursor.resetBlink() }
+                                                function onCursorRectangleChanged() { pipCursor.resetBlink() }
+                                                function onTextChanged() { pipCursor.resetBlink() }
+                                            }
+
+                                            Connections {
+                                                target: win
+                                                function onCursorClickReset() { pipCursor.resetBlink() }
                                             }
                                         }
 
@@ -909,6 +944,14 @@ ApplicationWindow {
                                         onCursorRectangleChanged: {
                                             if (!win.loadingEditorText && editor.activeFocus)
                                                 Qt.callLater(win.scrollCursorIntoView)
+                                        }
+
+                                        // Reset caret blink immediately even when clicking the exact same
+                                        // position, without stealing left-button drag selection.
+                                        TapHandler {
+                                            acceptedButtons: Qt.LeftButton
+                                            grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+                                            onTapped: win.cursorClickReset()
                                         }
 
                                         // Right-click opens the full Markdown Icon Menu right at the pointer
