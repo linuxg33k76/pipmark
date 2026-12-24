@@ -8,6 +8,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
+#include <cmath>
 
 #include "filepicker.h"
 #include "markdownhighlighter.h"
@@ -401,14 +402,15 @@ void Backend::setScrollSyncEnabled(bool enabled) {
     saveSettings();
 }
 
-void Backend::setScrollSpeed(int percent) {
-    percent = qBound(25, percent, 400);
-    if (m_scrollSpeed == percent)
+void Backend::setScrollSpeed(double multiplier) {
+    // Round to tenths so stepper increments avoid floating-point drift.
+    multiplier = qBound(0.5, std::round(multiplier * 10.0) / 10.0, 5.0);
+    if (qFuzzyCompare(m_scrollSpeed, multiplier))
         return;
-    m_scrollSpeed = percent;
+    m_scrollSpeed = multiplier;
     emit settingsChanged();
     saveSettings();
-    setStatus(tr("Scroll speed: %1%").arg(m_scrollSpeed));
+    setStatus(tr("Scroll speed: %1x").arg(QString::number(m_scrollSpeed, 'f', 1)));
 }
 
 void Backend::setFontSize(int size) {
@@ -1003,7 +1005,11 @@ void Backend::loadSettings() {
         m_paletteId = QStringLiteral("green");
     m_scanlinesEnabled = settings.value(QStringLiteral("scanlines"), true).toBool();
     m_scrollSyncEnabled = settings.value(QStringLiteral("scrollSync"), true).toBool();
-    m_scrollSpeed = qBound(25, settings.value(QStringLiteral("scrollSpeed"), 150).toInt(), 400);
+    double rawSpeed = settings.value(QStringLiteral("scrollSpeed"), 1.5).toDouble();
+    // Migrate legacy percentage values (e.g. 150 -> 1.5x).
+    if (rawSpeed > 5.0)
+        rawSpeed /= 100.0;
+    m_scrollSpeed = qBound(0.5, std::round(rawSpeed * 10.0) / 10.0, 5.0);
     m_fontSize = qBound(10, settings.value(QStringLiteral("fontSize"), 14).toInt(), 28);
     m_autosaveEnabled = settings.value(QStringLiteral("autosaveEnabled"), true).toBool();
     m_autosaveDelaySeconds = qBound(1, settings.value(QStringLiteral("autosaveDelaySeconds"), 5).toInt(), 300);

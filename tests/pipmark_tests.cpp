@@ -923,13 +923,13 @@ private slots:
         Backend backend(&theme, nullptr, false, nullptr, proof);
         proof->setParent(&backend);
 
-        // Default speed is 150%, clamped to 25..400.
-        QCOMPARE(backend.scrollSpeed(), 150);
-        backend.setScrollSpeed(10);
-        QCOMPARE(backend.scrollSpeed(), 25);
-        backend.setScrollSpeed(900);
-        QCOMPARE(backend.scrollSpeed(), 400);
-        backend.setScrollSpeed(150);
+        // Default speed is 1.5x, clamped to 0.5x..5.0x.
+        QCOMPARE(backend.scrollSpeed(), 1.5);
+        backend.setScrollSpeed(0.1);
+        QCOMPARE(backend.scrollSpeed(), 0.5);
+        backend.setScrollSpeed(9.0);
+        QCOMPARE(backend.scrollSpeed(), 5.0);
+        backend.setScrollSpeed(1.5);
 
         const QString docPath = dir.filePath("long.md");
         QByteArray content;
@@ -960,18 +960,18 @@ private slots:
             QTest::qWait(40);
         };
 
-        // At 150%, one notch (-120) scrolls 96px.
+        // At 1.5x, one notch (-120) scrolls 96px.
         editorFlick->setProperty("contentY", 0);
         sendWheel(-120);
-        const qreal delta150 = editorFlick->property("contentY").toReal();
-        QVERIFY2(qAbs(delta150 - 96.0) < 2.0, qPrintable(QString("expected ~96, got %1").arg(delta150)));
+        const qreal delta15 = editorFlick->property("contentY").toReal();
+        QVERIFY2(qAbs(delta15 - 96.0) < 2.0, qPrintable(QString("expected ~96, got %1").arg(delta15)));
 
-        // At 300%, one notch (-120) scrolls 192px (2x faster).
-        backend.setScrollSpeed(300);
+        // At 5.0x, one notch (-120) scrolls 320px.
+        backend.setScrollSpeed(5.0);
         editorFlick->setProperty("contentY", 0);
         sendWheel(-120);
-        const qreal delta300 = editorFlick->property("contentY").toReal();
-        QVERIFY2(qAbs(delta300 - 192.0) < 2.0, qPrintable(QString("expected ~192, got %1").arg(delta300)));
+        const qreal delta50 = editorFlick->property("contentY").toReal();
+        QVERIFY2(qAbs(delta50 - 320.0) < 2.0, qPrintable(QString("expected ~320, got %1").arg(delta50)));
 
         // Presets inside System Config update scroll speed live.
         auto *settings = window->findChild<QObject *>("settingsDialog");
@@ -979,11 +979,11 @@ private slots:
         QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
         QTRY_VERIFY(settings->property("opened").toBool());
         auto *contentItem = settings->property("contentItem").value<QQuickItem *>();
-        auto *preset200 = item(contentItem, "scrollSpeedPreset_200");
-        QVERIFY(preset200);
-        const QPointF p200 = preset200->mapToScene(QPointF(preset200->width() / 2, preset200->height() / 2));
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, p200.toPoint());
-        QTRY_COMPARE(backend.scrollSpeed(), 200);
+        auto *preset20 = item(contentItem, "scrollSpeedPreset_2.0");
+        QVERIFY(preset20);
+        const QPointF p20 = preset20->mapToScene(QPointF(preset20->width() / 2, preset20->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, p20.toPoint());
+        QTRY_COMPARE(backend.scrollSpeed(), 2.0);
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!settings->property("visible").toBool());
 

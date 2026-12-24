@@ -24,7 +24,11 @@ Popup {
     signal openDictionaryRequested()
 
     readonly property var delayPresets: [3, 5, 10, 30, 60]
-    readonly property var scrollPresets: [75, 100, 150, 200, 300]
+    readonly property var scrollPresets: [0.5, 1.0, 1.5, 2.0, 3.0, 5.0]
+
+    function formatSpeed(val) {
+        return Number(val).toFixed(1)
+    }
 
     function applyDelayText() {
         const parsed = parseInt(delayInput.text, 10)
@@ -34,15 +38,16 @@ Popup {
     }
 
     function applyScrollSpeedText() {
-        const parsed = parseInt(scrollSpeedInput.text, 10)
+        const raw = scrollSpeedInput.text.replace(/x$/i, "").trim()
+        const parsed = parseFloat(raw)
         if (!isNaN(parsed))
             backend.scrollSpeed = parsed
-        scrollSpeedInput.text = String(backend.scrollSpeed)
+        scrollSpeedInput.text = root.formatSpeed(backend.scrollSpeed)
     }
 
     onOpened: {
         delayInput.text = String(backend.autosaveDelaySeconds)
-        scrollSpeedInput.text = String(backend.scrollSpeed)
+        scrollSpeedInput.text = root.formatSpeed(backend.scrollSpeed)
         delayInput.forceActiveFocus()
         delayInput.selectAll()
     }
@@ -53,7 +58,7 @@ Popup {
             if (!delayInput.activeFocus)
                 delayInput.text = String(backend.autosaveDelaySeconds)
             if (!scrollSpeedInput.activeFocus)
-                scrollSpeedInput.text = String(backend.scrollSpeed)
+                scrollSpeedInput.text = root.formatSpeed(backend.scrollSpeed)
         }
     }
 
@@ -461,7 +466,7 @@ Popup {
 
                     Text {
                         Layout.fillWidth: true
-                        text: qsTr("Scroll speed (%)")
+                        text: qsTr("Scroll speed (0.5x–5.0x)")
                         color: root.themeColors.fg
                         font.family: root.fontFamily
                         font.pixelSize: 11
@@ -477,8 +482,8 @@ Popup {
                         cornerRadius: root.cornerRadius
                         fontFamily: root.fontFamily
                         onClicked: {
-                            backend.scrollSpeed = backend.scrollSpeed - 25
-                            scrollSpeedInput.text = String(backend.scrollSpeed)
+                            backend.scrollSpeed = backend.scrollSpeed - 0.5
+                            scrollSpeedInput.text = root.formatSpeed(backend.scrollSpeed)
                         }
                     }
 
@@ -501,7 +506,7 @@ Popup {
                             font.family: root.fontFamily
                             font.pixelSize: 12
                             font.bold: true
-                            validator: IntValidator { bottom: 25; top: 400 }
+                            validator: DoubleValidator { bottom: 0.5; top: 5.0; decimals: 1; notation: DoubleValidator.StandardNotation }
                             onEditingFinished: root.applyScrollSpeedText()
                             Keys.onReturnPressed: root.applyScrollSpeedText()
                         }
@@ -517,15 +522,15 @@ Popup {
                         cornerRadius: root.cornerRadius
                         fontFamily: root.fontFamily
                         onClicked: {
-                            backend.scrollSpeed = backend.scrollSpeed + 25
-                            scrollSpeedInput.text = String(backend.scrollSpeed)
+                            backend.scrollSpeed = backend.scrollSpeed + 0.5
+                            scrollSpeedInput.text = root.formatSpeed(backend.scrollSpeed)
                         }
                     }
                 }
 
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: 4
 
                     Text {
                         text: qsTr("PRESETS:")
@@ -538,10 +543,10 @@ Popup {
                     Repeater {
                         model: root.scrollPresets
                         delegate: PipButton {
-                            required property int modelData
-                            objectName: "scrollSpeedPreset_" + modelData
-                            text: "%1%".arg(modelData)
-                            active: backend.scrollSpeed === modelData
+                            required property real modelData
+                            objectName: "scrollSpeedPreset_" + modelData.toFixed(1)
+                            text: "%1x".arg(modelData.toFixed(1))
+                            active: Math.abs(backend.scrollSpeed - modelData) < 0.01
                             fgColor: root.themeColors.fg
                             bgColor: root.themeColors.screenBg
                             activeBg: root.themeColors.accent
@@ -549,9 +554,11 @@ Popup {
                             borderColor: root.themeColors.border
                             cornerRadius: root.cornerRadius
                             fontFamily: root.fontFamily
+                            fontSize: 10
+                            implicitWidth: 44
                             onClicked: {
                                 backend.scrollSpeed = modelData
-                                scrollSpeedInput.text = String(modelData)
+                                scrollSpeedInput.text = root.formatSpeed(modelData)
                             }
                         }
                     }

@@ -200,12 +200,12 @@ ApplicationWindow {
     // Applies scaled wheel/trackpad scrolling so both mouse wheels and
     // touchpads feel crisp and honor the user's scroll speed setting.
     function applyWheelScroll(flick, wheelEvent) {
-        const scale = backend.scrollSpeed / 100.0
+        const scale = backend.scrollSpeed
         let delta = 0
         if (wheelEvent.pixelDelta && wheelEvent.pixelDelta.y !== 0) {
             delta = wheelEvent.pixelDelta.y * scale
         } else if (wheelEvent.angleDelta && wheelEvent.angleDelta.y !== 0) {
-            // Base step of 64px per wheel notch (120 angle units); default 150% = 96px.
+            // Base step of 64px per wheel notch (120 angle units); default 1.5x = 96px.
             delta = (wheelEvent.angleDelta.y / 120.0) * (64.0 * scale)
         } else {
             return
@@ -875,7 +875,7 @@ ApplicationWindow {
                                     contentWidth: width
                                     contentHeight: Math.max(height, editor.paintedHeight + 48)
                                     boundsBehavior: Flickable.StopAtBounds
-                                    maximumFlickVelocity: Math.max(1200, 2500 * backend.scrollSpeed / 100.0)
+                                    maximumFlickVelocity: Math.max(1200, 2500 * backend.scrollSpeed)
 
                                     ScrollBar.vertical: ScrollBar {
                                         policy: ScrollBar.AsNeeded
@@ -1157,7 +1157,7 @@ ApplicationWindow {
                                     contentWidth: width
                                     contentHeight: Math.max(height, previewText.paintedHeight + 48)
                                     boundsBehavior: Flickable.StopAtBounds
-                                    maximumFlickVelocity: Math.max(1200, 2500 * backend.scrollSpeed / 100.0)
+                                    maximumFlickVelocity: Math.max(1200, 2500 * backend.scrollSpeed)
 
                                 ScrollBar.vertical: ScrollBar {
                                     policy: ScrollBar.AsNeeded
