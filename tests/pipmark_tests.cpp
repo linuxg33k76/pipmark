@@ -12,6 +12,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QWheelEvent>
 #include <QtTest>
 
 #include "backend.h"
@@ -909,6 +910,82 @@ private slots:
         QTRY_VERIFY(editor->hasActiveFocus());
         QVERIFY(cur->isVisible());
         QCOMPARE(cur->opacity(), 1.0);
+
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void scrollSpeedScalesWheelScrollingAndSettings() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        auto *proof = new Proofreader(dir.filePath("dict.txt"));
+        Backend backend(&theme, nullptr, false, nullptr, proof);
+        proof->setParent(&backend);
+
+        // Default speed is 150%, clamped to 25..400.
+        QCOMPARE(backend.scrollSpeed(), 150);
+        backend.setScrollSpeed(10);
+        QCOMPARE(backend.scrollSpeed(), 25);
+        backend.setScrollSpeed(900);
+        QCOMPARE(backend.scrollSpeed(), 400);
+        backend.setScrollSpeed(150);
+
+        const QString docPath = dir.filePath("long.md");
+        QByteArray content;
+        for (int i = 1; i <= 120; ++i)
+            content += "Line " + QByteArray::number(i) + " of long markdown document.\n";
+        QVERIFY(write(docPath, content));
+        QVERIFY(backend.openPath(docPath));
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *editorFlick = item(window->contentItem(), "editorFlick");
+        QVERIFY(editorFlick);
+        const QPointF pt = editorFlick->mapToScene(QPointF(100, 100));
+        auto sendWheel = [&](int angleY) {
+            QWheelEvent ev(pt, window->mapToGlobal(pt), QPoint(0, 0), QPoint(0, angleY),
+                           Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(window, &ev);
+            QTest::qWait(40);
+        };
+
+        // At 150%, one notch (-120) scrolls 96px.
+        editorFlick->setProperty("contentY", 0);
+        sendWheel(-120);
+        const qreal delta150 = editorFlick->property("contentY").toReal();
+        QVERIFY2(qAbs(delta150 - 96.0) < 2.0, qPrintable(QString("expected ~96, got %1").arg(delta150)));
+
+        // At 300%, one notch (-120) scrolls 192px (2x faster).
+        backend.setScrollSpeed(300);
+        editorFlick->setProperty("contentY", 0);
+        sendWheel(-120);
+        const qreal delta300 = editorFlick->property("contentY").toReal();
+        QVERIFY2(qAbs(delta300 - 192.0) < 2.0, qPrintable(QString("expected ~192, got %1").arg(delta300)));
+
+        // Presets inside System Config update scroll speed live.
+        auto *settings = window->findChild<QObject *>("settingsDialog");
+        QVERIFY(settings);
+        QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
+        QTRY_VERIFY(settings->property("opened").toBool());
+        auto *contentItem = settings->property("contentItem").value<QQuickItem *>();
+        auto *preset200 = item(contentItem, "scrollSpeedPreset_200");
+        QVERIFY(preset200);
+        const QPointF p200 = preset200->mapToScene(QPointF(preset200->width() / 2, preset200->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, p200.toPoint());
+        QTRY_COMPARE(backend.scrollSpeed(), 200);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!settings->property("visible").toBool());
 
         QCoreApplication::removeTranslator(&translator);
     }

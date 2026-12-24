@@ -24,6 +24,7 @@ Popup {
     signal openDictionaryRequested()
 
     readonly property var delayPresets: [3, 5, 10, 30, 60]
+    readonly property var scrollPresets: [75, 100, 150, 200, 300]
 
     function applyDelayText() {
         const parsed = parseInt(delayInput.text, 10)
@@ -32,8 +33,16 @@ Popup {
         delayInput.text = String(backend.autosaveDelaySeconds)
     }
 
+    function applyScrollSpeedText() {
+        const parsed = parseInt(scrollSpeedInput.text, 10)
+        if (!isNaN(parsed))
+            backend.scrollSpeed = parsed
+        scrollSpeedInput.text = String(backend.scrollSpeed)
+    }
+
     onOpened: {
         delayInput.text = String(backend.autosaveDelaySeconds)
+        scrollSpeedInput.text = String(backend.scrollSpeed)
         delayInput.forceActiveFocus()
         delayInput.selectAll()
     }
@@ -43,6 +52,8 @@ Popup {
         function onSettingsChanged() {
             if (!delayInput.activeFocus)
                 delayInput.text = String(backend.autosaveDelaySeconds)
+            if (!scrollSpeedInput.activeFocus)
+                scrollSpeedInput.text = String(backend.scrollSpeed)
         }
     }
 
@@ -444,6 +455,108 @@ Popup {
                     }
                 }
 
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Scroll speed (%)")
+                        color: root.themeColors.fg
+                        font.family: root.fontFamily
+                        font.pixelSize: 11
+                    }
+
+                    PipButton {
+                        text: "−"
+                        fgColor: root.themeColors.fgBright
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.border
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: {
+                            backend.scrollSpeed = backend.scrollSpeed - 25
+                            scrollSpeedInput.text = String(backend.scrollSpeed)
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: 58
+                        Layout.preferredHeight: 26
+                        color: root.themeColors.screenBg
+                        border.color: scrollSpeedInput.activeFocus ? root.themeColors.borderBright : root.themeColors.border
+                        border.width: 1
+
+                        TextInput {
+                            id: scrollSpeedInput
+                            objectName: "scrollSpeedInput"
+                            anchors.fill: parent
+                            horizontalAlignment: TextInput.AlignHCenter
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: root.themeColors.fgBright
+                            selectionColor: root.themeColors.selectionBg
+                            selectedTextColor: root.themeColors.fgBright
+                            font.family: root.fontFamily
+                            font.pixelSize: 12
+                            font.bold: true
+                            validator: IntValidator { bottom: 25; top: 400 }
+                            onEditingFinished: root.applyScrollSpeedText()
+                            Keys.onReturnPressed: root.applyScrollSpeedText()
+                        }
+                    }
+
+                    PipButton {
+                        text: "+"
+                        fgColor: root.themeColors.fgBright
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.border
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: {
+                            backend.scrollSpeed = backend.scrollSpeed + 25
+                            scrollSpeedInput.text = String(backend.scrollSpeed)
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Text {
+                        text: qsTr("PRESETS:")
+                        color: root.themeColors.fgDim
+                        font.family: root.fontFamily
+                        font.pixelSize: 10
+                        Layout.fillWidth: true
+                    }
+
+                    Repeater {
+                        model: root.scrollPresets
+                        delegate: PipButton {
+                            required property int modelData
+                            objectName: "scrollSpeedPreset_" + modelData
+                            text: "%1%".arg(modelData)
+                            active: backend.scrollSpeed === modelData
+                            fgColor: root.themeColors.fg
+                            bgColor: root.themeColors.screenBg
+                            activeBg: root.themeColors.accent
+                            activeFg: root.themeColors.accentFg
+                            borderColor: root.themeColors.border
+                            cornerRadius: root.cornerRadius
+                            fontFamily: root.fontFamily
+                            onClicked: {
+                                backend.scrollSpeed = modelData
+                                scrollSpeedInput.text = String(modelData)
+                            }
+                        }
+                    }
+                }
+
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 1
@@ -468,6 +581,7 @@ Popup {
                         fontFamily: root.fontFamily
                         onClicked: {
                             root.applyDelayText()
+                            root.applyScrollSpeedText()
                             root.close()
                         }
                     }

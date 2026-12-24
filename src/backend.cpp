@@ -401,6 +401,16 @@ void Backend::setScrollSyncEnabled(bool enabled) {
     saveSettings();
 }
 
+void Backend::setScrollSpeed(int percent) {
+    percent = qBound(25, percent, 400);
+    if (m_scrollSpeed == percent)
+        return;
+    m_scrollSpeed = percent;
+    emit settingsChanged();
+    saveSettings();
+    setStatus(tr("Scroll speed: %1%").arg(m_scrollSpeed));
+}
+
 void Backend::setFontSize(int size) {
     size = qBound(10, size, 28);
     if (m_fontSize == size)
@@ -993,6 +1003,7 @@ void Backend::loadSettings() {
         m_paletteId = QStringLiteral("green");
     m_scanlinesEnabled = settings.value(QStringLiteral("scanlines"), true).toBool();
     m_scrollSyncEnabled = settings.value(QStringLiteral("scrollSync"), true).toBool();
+    m_scrollSpeed = qBound(25, settings.value(QStringLiteral("scrollSpeed"), 150).toInt(), 400);
     m_fontSize = qBound(10, settings.value(QStringLiteral("fontSize"), 14).toInt(), 28);
     m_autosaveEnabled = settings.value(QStringLiteral("autosaveEnabled"), true).toBool();
     m_autosaveDelaySeconds = qBound(1, settings.value(QStringLiteral("autosaveDelaySeconds"), 5).toInt(), 300);
@@ -1008,6 +1019,7 @@ void Backend::saveSettings() {
     settings.setValue(QStringLiteral("paletteId"), m_paletteId);
     settings.setValue(QStringLiteral("scanlines"), m_scanlinesEnabled);
     settings.setValue(QStringLiteral("scrollSync"), m_scrollSyncEnabled);
+    settings.setValue(QStringLiteral("scrollSpeed"), m_scrollSpeed);
     settings.setValue(QStringLiteral("fontSize"), m_fontSize);
     settings.setValue(QStringLiteral("autosaveEnabled"), m_autosaveEnabled);
     settings.setValue(QStringLiteral("autosaveDelaySeconds"), m_autosaveDelaySeconds);

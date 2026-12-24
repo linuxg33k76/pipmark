@@ -32,15 +32,23 @@ ApplicationWindow {
     property bool findOpen: false
     property bool findCaseSensitive: false
     property bool proofPanelOpen: false
+    // Only auto-scroll to keep the cursor visible after edits or explicit
+    // cursor moves, never after manual mouse-wheel scrolling.
+    property bool pendingScrollToCursor: false
+    property int lastCursorPos: 0
+    property int lastTextLen: 0
     signal cursorClickReset()
 
     function syncEditorFromBackend() {
         loadingEditorText = true
         editor.text = backend.text
-        loadingEditorText = false
         editor.cursorPosition = 0
         editorFlick.contentY = 0
         previewFlick.contentY = 0
+        pendingScrollToCursor = false
+        lastCursorPos = 0
+        lastTextLen = editor.text.length
+        loadingEditorText = false
         updateCursorStats()
     }
 
@@ -152,6 +160,20 @@ ApplicationWindow {
         }
     }
 
+    function requestScrollCursorIntoView() {
+        if (win.loadingEditorText)
+            return
+        win.pendingScrollToCursor = true
+        Qt.callLater(win.flushScrollToCursor)
+    }
+
+    function flushScrollToCursor() {
+        if (!win.pendingScrollToCursor)
+            return
+        win.pendingScrollToCursor = false
+        win.scrollCursorIntoView()
+    }
+
     function scrollCursorIntoView() {
         if (win.loadingEditorText)
             return
@@ -173,6 +195,25 @@ ApplicationWindow {
         while (s.length < digits)
             s = "0" + s
         return s
+    }
+
+    // Applies scaled wheel/trackpad scrolling so both mouse wheels and
+    // touchpads feel crisp and honor the user's scroll speed setting.
+    function applyWheelScroll(flick, wheelEvent) {
+        const scale = backend.scrollSpeed / 100.0
+        let delta = 0
+        if (wheelEvent.pixelDelta && wheelEvent.pixelDelta.y !== 0) {
+            delta = wheelEvent.pixelDelta.y * scale
+        } else if (wheelEvent.angleDelta && wheelEvent.angleDelta.y !== 0) {
+            // Base step of 64px per wheel notch (120 angle units); default 150% = 96px.
+            delta = (wheelEvent.angleDelta.y / 120.0) * (64.0 * scale)
+        } else {
+            return
+        }
+        win.pendingScrollToCursor = false
+        const maxScroll = Math.max(0, flick.contentHeight - flick.height)
+        flick.contentY = Math.max(0, Math.min(maxScroll, flick.contentY - delta))
+        wheelEvent.accepted = true
     }
 
     function viewModeLabel() {
@@ -834,6 +875,7 @@ ApplicationWindow {
                                     contentWidth: width
                                     contentHeight: Math.max(height, editor.paintedHeight + 48)
                                     boundsBehavior: Flickable.StopAtBounds
+                                    maximumFlickVelocity: Math.max(1200, 2500 * backend.scrollSpeed / 100.0)
 
                                     ScrollBar.vertical: ScrollBar {
                                         policy: ScrollBar.AsNeeded
@@ -931,19 +973,25 @@ ApplicationWindow {
                                             if (!win.loadingEditorText) {
                                                 backend.updateTextFromEditor(text)
                                                 win.updateCursorStats()
-                                                Qt.callLater(win.scrollCursorIntoView)
+                                                if (text.length !== win.lastTextLen) {
+                                                    win.lastTextLen = text.length
+                                                    win.requestScrollCursorIntoView()
+                                                }
                                             }
                                         }
 
                                         onCursorPositionChanged: {
                                             win.updateCursorStats()
-                                            if (!win.loadingEditorText && editor.activeFocus)
-                                                Qt.callLater(win.scrollCursorIntoView)
+                                            if (!win.loadingEditorText && editor.activeFocus
+                                                    && editor.cursorPosition !== win.lastCursorPos) {
+                                                win.lastCursorPos = editor.cursorPosition
+                                                win.requestScrollCursorIntoView()
+                                            }
                                         }
 
                                         onCursorRectangleChanged: {
-                                            if (!win.loadingEditorText && editor.activeFocus)
-                                                Qt.callLater(win.scrollCursorIntoView)
+                                            if (win.pendingScrollToCursor && !win.loadingEditorText && editor.activeFocus)
+                                                Qt.callLater(win.flushScrollToCursor)
                                         }
 
                                         // Reset caret blink immediately even when clicking the exact same
@@ -965,6 +1013,17 @@ ApplicationWindow {
                                                 contextMenu.openAt(pt.x, pt.y, win.width, win.height)
                                             }
                                         }
+                                    }
+                                }
+
+                                // Viewport-pinned wheel interceptor keeps scroll speed configurable
+                                // without moving inside Flickable.contentItem or blocking clicks.
+                                MouseArea {
+                                    anchors.fill: editorFlick
+                                    z: 20
+                                    acceptedButtons: Qt.NoButton
+                                    onWheel: function(wheel) {
+                                        win.applyWheelScroll(editorFlick, wheel)
                                     }
                                 }
                             }
@@ -1086,14 +1145,19 @@ ApplicationWindow {
                                 }
                             }
 
-                            Flickable {
-                                id: previewFlick
+                            Item {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
-                                clip: true
-                                contentWidth: width
-                                contentHeight: Math.max(height, previewText.paintedHeight + 48)
-                                boundsBehavior: Flickable.StopAtBounds
+
+                                Flickable {
+                                    id: previewFlick
+                                    objectName: "previewFlick"
+                                    anchors.fill: parent
+                                    clip: true
+                                    contentWidth: width
+                                    contentHeight: Math.max(height, previewText.paintedHeight + 48)
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    maximumFlickVelocity: Math.max(1200, 2500 * backend.scrollSpeed / 100.0)
 
                                 ScrollBar.vertical: ScrollBar {
                                     policy: ScrollBar.AsNeeded
@@ -1146,6 +1210,16 @@ ApplicationWindow {
 
                                     HoverHandler {
                                         cursorShape: previewText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                    }
+                                }
+                            }
+
+                                MouseArea {
+                                    anchors.fill: previewFlick
+                                    z: 20
+                                    acceptedButtons: Qt.NoButton
+                                    onWheel: function(wheel) {
+                                        win.applyWheelScroll(previewFlick, wheel)
                                     }
                                 }
                             }

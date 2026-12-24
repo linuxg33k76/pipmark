@@ -35,6 +35,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap palette READ paletteMap NOTIFY paletteChanged)
     Q_PROPERTY(bool scanlinesEnabled READ scanlinesEnabled WRITE setScanlinesEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool scrollSyncEnabled READ scrollSyncEnabled WRITE setScrollSyncEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(int scrollSpeed READ scrollSpeed WRITE setScrollSpeed NOTIFY settingsChanged)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY settingsChanged)
     Q_PROPERTY(bool autosaveEnabled READ autosaveEnabled WRITE setAutosaveEnabled NOTIFY settingsChanged)
     Q_PROPERTY(int autosaveDelaySeconds READ autosaveDelaySeconds WRITE setAutosaveDelaySeconds NOTIFY settingsChanged)
@@ -85,6 +86,7 @@ public:
     QVariantMap paletteMap() const;
     bool scanlinesEnabled() const { return m_scanlinesEnabled; }
     bool scrollSyncEnabled() const { return m_scrollSyncEnabled; }
+    int scrollSpeed() const { return m_scrollSpeed; }
     int fontSize() const { return m_fontSize; }
     bool autosaveEnabled() const { return m_autosaveEnabled; }
     int autosaveDelaySeconds() const { return m_autosaveDelaySeconds; }
@@ -115,6 +117,7 @@ public:
     void setPaletteId(const QString &id);
     void setScanlinesEnabled(bool enabled);
     void setScrollSyncEnabled(bool enabled);
+    void setScrollSpeed(int percent);
     void setFontSize(int size);
     void setAutosaveEnabled(bool enabled);
     void setAutosaveDelaySeconds(int seconds);
@@ -223,6 +226,7 @@ private:
     QString m_paletteId = QStringLiteral("green");
     bool m_scanlinesEnabled = true;
     bool m_scrollSyncEnabled = true;
+    int m_scrollSpeed = 150;
     int m_fontSize = 14;
     bool m_autosaveEnabled = true;
     int m_autosaveDelaySeconds = 5;
