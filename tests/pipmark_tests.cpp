@@ -1082,7 +1082,7 @@ private slots:
         QTRY_VERIFY(!menu->property("visible").toBool());
         QTRY_COMPARE(backend.text(), QString("**bold text**"));
 
-        // Dictionary remove button meets >= 24x24px target size.
+        // Dictionary remove button meets >= 24x24px target size, and inline validation keeps input.
         QVERIFY(backend.addWordToDictionary("VaultTec"));
         QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
         auto *dictDialog = window->findChild<QObject *>("dictionaryDialog");
@@ -1090,8 +1090,38 @@ private slots:
         auto *dictContent = dictDialog->property("contentItem").value<QQuickItem *>();
         auto *rmBtn = item(dictContent, "dictRemove_VaultTec");
         QVERIFY(rmBtn && rmBtn->width() >= 24.0 && rmBtn->height() >= 24.0);
+        auto *wordInput = item(dictContent, "dictionaryWordInput");
+        auto *addBtn = item(dictContent, "dictionaryAddButton");
+        auto *errLabel = item(dictContent, "dictionaryErrorLabel");
+        QVERIFY(wordInput && addBtn && errLabel);
+        wordInput->setProperty("text", "two words");
+        const QPointF addPt = addBtn->mapToScene(QPointF(addBtn->width() / 2, addBtn->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, addPt.toPoint());
+        QTRY_VERIFY(errLabel->isVisible());
+        QCOMPARE(wordInput->property("text").toString(), QString("two words"));
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!dictDialog->property("visible").toBool());
+
+        // Window layout properties clamp properly and Preview caps line width.
+        backend.setWindowWidth(100);
+        QCOMPARE(backend.windowWidth(), 720);
+        backend.setWindowHeight(100);
+        QCOMPARE(backend.windowHeight(), 460);
+        backend.setSplitRatio(0.05);
+        QCOMPARE(backend.splitRatio(), 0.25);
+        backend.setSplitRatio(0.95);
+        QCOMPARE(backend.splitRatio(), 0.75);
+        backend.setReducedMotion(true);
+        QVERIFY(backend.reducedMotion());
+
+        window->resize(1400, 800);
+        QTest::keyClick(window, Qt::Key_3, Qt::ControlModifier);
+        QTRY_COMPARE(backend.viewMode(), 2);
+        auto *previewText = item(window->contentItem(), "previewPaneText");
+        QVERIFY(previewText);
+        QTRY_COMPARE(window->width(), 1400);
+        QTRY_VERIFY(previewText->width() < 1000.0);
+        QTRY_VERIFY(previewText->x() > 0.0);
 
         QCoreApplication::removeTranslator(&translator);
     }

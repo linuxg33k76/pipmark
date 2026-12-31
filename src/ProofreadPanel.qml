@@ -63,7 +63,17 @@ Rectangle {
                 }
 
                 Text {
-                    visible: !backend.hunspellAvailable && backend.spellCheckEnabled
+                    objectName: "proofCheckingLabel"
+                    visible: backend.proofChecking
+                    text: qsTr("CHECKING...")
+                    color: root.themeColors.warning
+                    font.family: root.fontFamily
+                    font.pixelSize: 10
+                    font.bold: true
+                }
+
+                Text {
+                    visible: !backend.proofChecking && !backend.hunspellAvailable && backend.spellCheckEnabled
                     text: backend.dictionaryError
                     color: root.themeColors.accent
                     font.family: root.fontFamily
@@ -73,7 +83,7 @@ Rectangle {
                 }
 
                 Item {
-                    visible: backend.hunspellAvailable || !backend.spellCheckEnabled
+                    visible: backend.proofChecking || backend.hunspellAvailable || !backend.spellCheckEnabled
                     Layout.fillWidth: true
                 }
 
@@ -278,9 +288,11 @@ Rectangle {
             Text {
                 anchors.centerIn: parent
                 visible: backend.proofIssueCount === 0
-                text: (!backend.spellCheckEnabled && !backend.grammarCheckEnabled)
-                      ? qsTr("Spell and grammar checking are disabled.")
-                      : qsTr("NO ISSUES DETECTED")
+                text: backend.proofChecking
+                      ? qsTr("CHECKING SPELLING & GRAMMAR...")
+                      : ((!backend.spellCheckEnabled && !backend.grammarCheckEnabled)
+                         ? qsTr("Spell and grammar checking are disabled.")
+                         : qsTr("NO ISSUES DETECTED"))
                 color: root.themeColors.fgDim
                 font.family: root.fontFamily
                 font.pixelSize: 11

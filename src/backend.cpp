@@ -327,6 +327,7 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QOb
             m_highlighter->setProofIssues(m_proofreader->issues());
         emit proofChanged();
     });
+    connect(m_proofreader, &Proofreader::checkingChanged, this, &Backend::proofChanged);
     connect(m_proofreader, &Proofreader::userDictionaryChanged, this, &Backend::dictionaryChanged);
     connect(m_proofreader, &Proofreader::statusNotice, this, &Backend::setStatus);
 
@@ -440,6 +441,40 @@ void Backend::setScrollSpeed(double multiplier) {
     setStatus(tr("Scroll speed: %1x").arg(QString::number(m_scrollSpeed, 'f', 1)));
 }
 
+void Backend::setReducedMotion(bool enabled) {
+    if (m_reducedMotion == enabled)
+        return;
+    m_reducedMotion = enabled;
+    emit settingsChanged();
+    saveSettings();
+    setStatus(enabled ? tr("Reduced motion enabled") : tr("Reduced motion disabled"));
+}
+
+void Backend::setWindowWidth(int width) {
+    width = qMax(720, width);
+    if (m_windowWidth == width)
+        return;
+    m_windowWidth = width;
+    saveSettings();
+}
+
+void Backend::setWindowHeight(int height) {
+    height = qMax(460, height);
+    if (m_windowHeight == height)
+        return;
+    m_windowHeight = height;
+    saveSettings();
+}
+
+void Backend::setSplitRatio(double ratio) {
+    ratio = qBound(0.25, ratio, 0.75);
+    if (qAbs(m_splitRatio - ratio) < 0.005)
+        return;
+    m_splitRatio = ratio;
+    emit settingsChanged();
+    saveSettings();
+}
+
 void Backend::setFontSize(int size) {
     size = qBound(10, size, 28);
     if (m_fontSize == size)
@@ -522,6 +557,10 @@ int Backend::spellingIssueCount() const {
 
 int Backend::grammarIssueCount() const {
     return m_proofreader ? m_proofreader->grammarIssueCount() : 0;
+}
+
+bool Backend::proofChecking() const {
+    return m_proofreader && m_proofreader->isChecking();
 }
 
 QStringList Backend::userDictionary() const {
@@ -1037,6 +1076,10 @@ void Backend::loadSettings() {
     if (rawSpeed > 5.0)
         rawSpeed /= 100.0;
     m_scrollSpeed = qBound(0.5, std::round(rawSpeed * 10.0) / 10.0, 5.0);
+    m_reducedMotion = settings.value(QStringLiteral("reducedMotion"), false).toBool();
+    m_windowWidth = qMax(720, settings.value(QStringLiteral("windowWidth"), 1180).toInt());
+    m_windowHeight = qMax(460, settings.value(QStringLiteral("windowHeight"), 760).toInt());
+    m_splitRatio = qBound(0.25, settings.value(QStringLiteral("splitRatio"), 0.5).toDouble(), 0.75);
     m_fontSize = qBound(10, settings.value(QStringLiteral("fontSize"), 14).toInt(), 28);
     m_autosaveEnabled = settings.value(QStringLiteral("autosaveEnabled"), true).toBool();
     m_autosaveDelaySeconds = qBound(1, settings.value(QStringLiteral("autosaveDelaySeconds"), 5).toInt(), 300);
@@ -1053,6 +1096,10 @@ void Backend::saveSettings() {
     settings.setValue(QStringLiteral("scanlines"), m_scanlinesEnabled);
     settings.setValue(QStringLiteral("scrollSync"), m_scrollSyncEnabled);
     settings.setValue(QStringLiteral("scrollSpeed"), m_scrollSpeed);
+    settings.setValue(QStringLiteral("reducedMotion"), m_reducedMotion);
+    settings.setValue(QStringLiteral("windowWidth"), m_windowWidth);
+    settings.setValue(QStringLiteral("windowHeight"), m_windowHeight);
+    settings.setValue(QStringLiteral("splitRatio"), m_splitRatio);
     settings.setValue(QStringLiteral("fontSize"), m_fontSize);
     settings.setValue(QStringLiteral("autosaveEnabled"), m_autosaveEnabled);
     settings.setValue(QStringLiteral("autosaveDelaySeconds"), m_autosaveDelaySeconds);

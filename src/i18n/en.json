@@ -1,4 +1,5 @@
 {
+  "\"%1\" is already in the dictionary.": "\"%1\" is already in the dictionary.",
   "%Ln chars": {
     "one": "%Ln char",
     "other": "%Ln chars"
@@ -19,7 +20,6 @@
   "AUTO:OFF": "AUTO:OFF",
   "AUTOSAVE": "AUTOSAVE",
   "Add space after \"%1\"": "Add space after \"%1\"",
-  "Add word to ignore (e.g. Vault-Tec)...": "Add word to ignore (e.g. Vault-Tec)...",
   "Add word to user dictionary": "Add word to user dictionary",
   "Added \"%1\" to dictionary": "Added \"%1\" to dictionary",
   "All files": "All files",
@@ -34,6 +34,8 @@
   "Bold / Italic selection": "Bold / Italic selection",
   "Bullet List": "Bullet List",
   "CANCEL": "CANCEL",
+  "CHECKING SPELLING & GRAMMAR...": "CHECKING SPELLING & GRAMMAR...",
+  "CHECKING...": "CHECKING...",
   "CLOSE": "CLOSE",
   "CRT scanline overlay": "CRT scanline overlay",
   "CRT scanlines disabled": "CRT scanlines disabled",
@@ -59,6 +61,8 @@
   "ESC TO CLOSE": "ESC TO CLOSE",
   "Edit / Split / Preview mode": "Edit / Split / Preview mode",
   "Enable automatic saving for open files": "Enable automatic saving for open files",
+  "Enter a single word without spaces.": "Enter a single word without spaces.",
+  "Enter a word to add.": "Enter a word to add.",
   "FIND:": "FIND:",
   "Find (Ctrl+F)": "Find (Ctrl+F)",
   "Find in document": "Find in document",
@@ -129,6 +133,9 @@
   "R-CLICK: ICONS": "R-CLICK: ICONS",
   "RECHECK": "RECHECK",
   "Redo": "Redo",
+  "Reduced motion": "Reduced motion",
+  "Reduced motion disabled": "Reduced motion disabled",
+  "Reduced motion enabled": "Reduced motion enabled",
   "Remove %1": "Remove %1",
   "Remove space before \"%1\"": "Remove space before \"%1\"",
   "Remove word": "Remove word",
@@ -179,6 +186,7 @@
   "Use \"an\" before \"%1\"": "Use \"an\" before \"%1\"",
   "User dictionary": "User dictionary",
   "Word to add to user dictionary": "Word to add to user dictionary",
+  "Word to ignore": "Word to ignore",
   "Zoom text size": "Zoom text size",
   "[ GRAMMAR ]": "[ GRAMMAR ]",
   "[ MD TOOLKIT ]": "[ MD TOOLKIT ]",
@@ -190,5 +198,6 @@
   "[ SPELL ]": "[ SPELL ]",
   "[ SRC // MARKDOWN ]": "[ SRC // MARKDOWN ]",
   "[ WARNING // UNSAVED DATA ]": "[ WARNING // UNSAVED DATA ]",
-  "[MOD]": "[MOD]"
+  "[MOD]": "[MOD]",
+  "e.g. Vault-Tec": "e.g. Vault-Tec"
 }

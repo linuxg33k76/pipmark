@@ -22,7 +22,8 @@ ApplicationWindow {
     Material.background: p.screenBg
     Material.foreground: p.fg
 
-    // Split divider ratio (0.25 .. 0.75).
+    // Split divider ratio (0.25 .. 0.75), loaded once from backend on startup
+    // to avoid binding loops when persisting updates.
     property real splitRatio: 0.5
     // Guards proportional scroll sync so editor and preview never loop.
     property bool syncingScroll: false
@@ -237,6 +238,9 @@ ApplicationWindow {
     }
 
     onClosing: function(close) {
+        backend.windowWidth = win.width
+        backend.windowHeight = win.height
+        backend.splitRatio = win.splitRatio
         if (backend.modified && pendingAction !== "quit_confirmed") {
             close.accepted = false
             pendingAction = "quit"
@@ -244,7 +248,22 @@ ApplicationWindow {
         }
     }
 
+    Timer {
+        id: windowSaveTimer
+        interval: 400
+        repeat: false
+        onTriggered: {
+            backend.windowWidth = win.width
+            backend.windowHeight = win.height
+        }
+    }
+    onWidthChanged: if (visible) windowSaveTimer.restart()
+    onHeightChanged: if (visible) windowSaveTimer.restart()
+
     Component.onCompleted: {
+        win.width = backend.windowWidth
+        win.height = backend.windowHeight
+        win.splitRatio = backend.splitRatio
         syncEditorFromBackend()
         backend.attachHighlighter(editor.textDocument)
         editor.forceActiveFocus()
@@ -951,7 +970,7 @@ ApplicationWindow {
                                             function resetBlink() {
                                                 blinkAnim.stop()
                                                 pipCursor.opacity = 1.0
-                                                if (editor.activeFocus)
+                                                if (editor.activeFocus && !backend.reducedMotion)
                                                     blinkAnim.start()
                                             }
 
@@ -972,6 +991,11 @@ ApplicationWindow {
                                                 function onCursorPositionChanged() { pipCursor.resetBlink() }
                                                 function onCursorRectangleChanged() { pipCursor.resetBlink() }
                                                 function onTextChanged() { pipCursor.resetBlink() }
+                                            }
+
+                                            Connections {
+                                                target: backend
+                                                function onSettingsChanged() { pipCursor.resetBlink() }
                                             }
 
                                             Connections {
@@ -1092,7 +1116,11 @@ ApplicationWindow {
                                 var delta = (curX - startX) / Math.max(1, workspace.width)
                                 win.splitRatio = Math.max(0.25, Math.min(0.75, startRatio + delta))
                             }
-                            onDoubleClicked: win.splitRatio = 0.5
+                            onReleased: backend.splitRatio = win.splitRatio
+                            onDoubleClicked: {
+                                win.splitRatio = 0.5
+                                backend.splitRatio = 0.5
+                            }
                         }
                     }
 
@@ -1197,7 +1225,13 @@ ApplicationWindow {
                                     objectName: "previewPaneText"
                                     Accessible.role: Accessible.Document
                                     Accessible.name: qsTr("Rendered Markdown preview")
-                                    width: previewFlick.width - 12
+                                    readonly property int maxMeasureWidth: Math.max(540, backend.fontSize * 50)
+                                    width: backend.viewMode === 2
+                                           ? Math.min(previewFlick.width - 12, maxMeasureWidth)
+                                           : (previewFlick.width - 12)
+                                    x: backend.viewMode === 2
+                                       ? Math.max(0, Math.floor((previewFlick.width - 12 - width) / 2))
+                                       : 0
                                     readOnly: true
                                     selectByMouse: true
                                     textFormat: TextEdit.RichText

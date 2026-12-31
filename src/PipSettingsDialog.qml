@@ -23,6 +23,15 @@ Popup {
 
     signal openDictionaryRequested()
 
+    enter: Transition {
+        enabled: !backend.reducedMotion
+        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 180; easing.type: Easing.OutCubic }
+    }
+    exit: Transition {
+        enabled: !backend.reducedMotion
+        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 140; easing.type: Easing.OutCubic }
+    }
+
     readonly property var delayPresets: [3, 5, 10, 30, 60]
     readonly property var scrollPresets: [0.5, 1.0, 1.5, 2.0, 3.0, 5.0]
 
@@ -565,6 +574,33 @@ Popup {
                                 scrollSpeedInput.text = root.formatSpeed(modelData)
                             }
                         }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Reduced motion")
+                        color: root.themeColors.fg
+                        font.family: root.fontFamily
+                        font.pixelSize: 11
+                    }
+
+                    PipButton {
+                        objectName: "reducedMotionToggleButton"
+                        text: backend.reducedMotion ? qsTr("ON") : qsTr("OFF")
+                        active: backend.reducedMotion
+                        fgColor: root.themeColors.fg
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.borderBright
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: backend.reducedMotion = !backend.reducedMotion
                     }
                 }
 

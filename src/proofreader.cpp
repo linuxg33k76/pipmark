@@ -170,6 +170,16 @@ Proofreader::Proofreader(const QString &dictionaryPath,
         checkNow(m_pendingText);
     });
 
+    // Only show a checking indicator after 300ms so fast checks never flicker.
+    m_loadingTimer.setSingleShot(true);
+    m_loadingTimer.setInterval(300);
+    connect(&m_loadingTimer, &QTimer::timeout, this, [this] {
+        if (!m_checking && m_hunspellProcess && m_hunspellProcess->state() != QProcess::NotRunning) {
+            m_checking = true;
+            emit checkingChanged();
+        }
+    });
+
     loadUserDictionary();
 }
 
@@ -647,6 +657,11 @@ void Proofreader::startSpellCheck(const QString &text, const QString &masked) {
 
     QList<int> lineStarts;
     const QStringList lines = extractUniqueLines(masked, &lineStarts);
+    m_loadingTimer.stop();
+    if (m_checking) {
+        m_checking = false;
+        emit checkingChanged();
+    }
     if (lines.isEmpty()) {
         m_spellIssues.clear();
         rebuildAndEmit();
@@ -676,6 +691,7 @@ void Proofreader::startSpellCheck(const QString &text, const QString &masked) {
     const QByteArray payload = (lines.join(QChar('\n')) + QChar('\n')).toUtf8();
     proc->write(payload);
     proc->closeWriteChannel();
+    m_loadingTimer.start();
 }
 
 void Proofreader::handleSpellFinished(int exitCode, QProcess::ExitStatus exitStatus) {
@@ -686,6 +702,12 @@ void Proofreader::handleSpellFinished(int exitCode, QProcess::ExitStatus exitSta
     if (m_hunspellProcess == proc)
         m_hunspellProcess = nullptr;
     proc->deleteLater();
+
+    m_loadingTimer.stop();
+    if (m_checking) {
+        m_checking = false;
+        emit checkingChanged();
+    }
 
     if (m_spellGeneration != m_generation || !m_spellCheckEnabled)
         return;

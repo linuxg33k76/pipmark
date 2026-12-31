@@ -36,6 +36,10 @@ class Backend : public QObject {
     Q_PROPERTY(bool scanlinesEnabled READ scanlinesEnabled WRITE setScanlinesEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool scrollSyncEnabled READ scrollSyncEnabled WRITE setScrollSyncEnabled NOTIFY settingsChanged)
     Q_PROPERTY(double scrollSpeed READ scrollSpeed WRITE setScrollSpeed NOTIFY settingsChanged)
+    Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY settingsChanged)
+    Q_PROPERTY(int windowWidth READ windowWidth WRITE setWindowWidth NOTIFY settingsChanged)
+    Q_PROPERTY(int windowHeight READ windowHeight WRITE setWindowHeight NOTIFY settingsChanged)
+    Q_PROPERTY(double splitRatio READ splitRatio WRITE setSplitRatio NOTIFY settingsChanged)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY settingsChanged)
     Q_PROPERTY(bool autosaveEnabled READ autosaveEnabled WRITE setAutosaveEnabled NOTIFY settingsChanged)
     Q_PROPERTY(int autosaveDelaySeconds READ autosaveDelaySeconds WRITE setAutosaveDelaySeconds NOTIFY settingsChanged)
@@ -48,6 +52,7 @@ class Backend : public QObject {
     Q_PROPERTY(int proofIssueCount READ proofIssueCount NOTIFY proofChanged)
     Q_PROPERTY(int spellingIssueCount READ spellingIssueCount NOTIFY proofChanged)
     Q_PROPERTY(int grammarIssueCount READ grammarIssueCount NOTIFY proofChanged)
+    Q_PROPERTY(bool proofChecking READ proofChecking NOTIFY proofChanged)
     Q_PROPERTY(QStringList userDictionary READ userDictionary NOTIFY dictionaryChanged)
     Q_PROPERTY(int userDictionaryCount READ userDictionaryCount NOTIFY dictionaryChanged)
     Q_PROPERTY(QString userDictionaryPath READ userDictionaryPath CONSTANT)
@@ -87,6 +92,10 @@ public:
     bool scanlinesEnabled() const { return m_scanlinesEnabled; }
     bool scrollSyncEnabled() const { return m_scrollSyncEnabled; }
     double scrollSpeed() const { return m_scrollSpeed; }
+    bool reducedMotion() const { return m_reducedMotion; }
+    int windowWidth() const { return m_windowWidth; }
+    int windowHeight() const { return m_windowHeight; }
+    double splitRatio() const { return m_splitRatio; }
     int fontSize() const { return m_fontSize; }
     bool autosaveEnabled() const { return m_autosaveEnabled; }
     int autosaveDelaySeconds() const { return m_autosaveDelaySeconds; }
@@ -99,6 +108,7 @@ public:
     int proofIssueCount() const;
     int spellingIssueCount() const;
     int grammarIssueCount() const;
+    bool proofChecking() const;
     QStringList userDictionary() const;
     int userDictionaryCount() const;
     QString userDictionaryPath() const;
@@ -118,6 +128,10 @@ public:
     void setScanlinesEnabled(bool enabled);
     void setScrollSyncEnabled(bool enabled);
     void setScrollSpeed(double multiplier);
+    void setReducedMotion(bool enabled);
+    void setWindowWidth(int width);
+    void setWindowHeight(int height);
+    void setSplitRatio(double ratio);
     void setFontSize(int size);
     void setAutosaveEnabled(bool enabled);
     void setAutosaveDelaySeconds(int seconds);
@@ -227,6 +241,10 @@ private:
     bool m_scanlinesEnabled = true;
     bool m_scrollSyncEnabled = true;
     double m_scrollSpeed = 1.5;
+    bool m_reducedMotion = false;
+    int m_windowWidth = 1180;
+    int m_windowHeight = 760;
+    double m_splitRatio = 0.5;
     int m_fontSize = 14;
     bool m_autosaveEnabled = true;
     int m_autosaveDelaySeconds = 5;

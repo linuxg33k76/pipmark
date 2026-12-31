@@ -20,6 +20,15 @@ Popup {
     property int cornerRadius: 0
     property bool rightToLeft: false
 
+    enter: Transition {
+        enabled: !backend.reducedMotion
+        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 180; easing.type: Easing.OutCubic }
+    }
+    exit: Transition {
+        enabled: !backend.reducedMotion
+        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 140; easing.type: Easing.OutCubic }
+    }
+
     readonly property var shortcuts: [
         { key: "Right-Click",  desc: qsTr("Open Markdown icon menu at pointer") },
         { key: "Ctrl+Shift+M", desc: qsTr("Open Markdown icon menu at cursor") },

@@ -46,6 +46,7 @@ public:
     QStringList userDictionary() const;
     int spellingIssueCount() const;
     int grammarIssueCount() const;
+    bool isChecking() const { return m_checking; }
 
     // Schedules a debounced proofread (for typing) or runs immediately.
     void scheduleCheck(const QString &text);
@@ -69,6 +70,7 @@ public:
 
 signals:
     void issuesChanged();
+    void checkingChanged();
     void userDictionaryChanged();
     void statusNotice(const QString &message, bool isError);
 
@@ -108,5 +110,7 @@ private:
     QVector<ProofIssue> m_issues;
 
     QTimer m_debounce;
+    QTimer m_loadingTimer;
+    bool m_checking = false;
     QProcess *m_hunspellProcess = nullptr;
 };
