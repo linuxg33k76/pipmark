@@ -20,6 +20,7 @@ Rectangle {
 
     signal openFolderRequested()
     signal openFileRequested(string filePath)
+    signal newJournalEntryRequested()
     signal gitPushRequested()
     signal collapseRequested()
 
@@ -184,6 +185,44 @@ Rectangle {
             ToolTip.visible: rootBannerHover.hovered
             ToolTip.delay: 450
             ToolTip.text: root.fm.rootPath
+        }
+
+        // --- New Journal Entry action strip ---
+        Rectangle {
+            visible: root.fm.hasFolder
+            Layout.fillWidth: true
+            Layout.preferredHeight: 34
+            color: root.themeColors.codeBg
+
+            Rectangle {
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 1
+                color: root.themeColors.border
+            }
+
+            PipButton {
+                objectName: "navNewEntryButton"
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                anchors.topMargin: 5
+                anchors.bottomMargin: 5
+                iconName: "journal"
+                text: qsTr("+ NEW ENTRY")
+                active: true
+                toolTipText: qsTr("Create new journal entry (Ctrl+Shift+J)")
+                fgColor: root.themeColors.fgBright
+                bgColor: root.themeColors.screenBg
+                activeBg: root.themeColors.accent
+                activeFg: root.themeColors.accentFg
+                borderColor: root.themeColors.accent
+                cornerRadius: root.cornerRadius
+                fontFamily: root.fontFamily
+                fontSize: 10
+                onClicked: root.newJournalEntryRequested()
+            }
         }
 
         // --- Empty State (no folder opened yet) ---

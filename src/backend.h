@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QImage>
 #include <QObject>
 #include <QPointer>
 #include <QTimer>
@@ -190,7 +191,18 @@ public:
     Q_INVOKABLE QVariantMap importImagePathForEditor(const QString &pathOrUrl);
     Q_INVOKABLE bool attachImageIntoRichDocument(QObject *quickTextDocument, const QString &pathOrUrl,
                                                  int cursorPosition, int maxImageWidth = 520);
+    Q_INVOKABLE QString baseAssetsDirectory() const;
     Q_INVOKABLE QString assetsDirectory() const;
+    Q_INVOKABLE bool assetsDirectoryExists() const;
+    Q_INVOKABLE bool clipboardHasImage() const;
+    Q_INVOKABLE QVariantMap createAssetsDirectory(const QString &rawPath);
+    Q_INVOKABLE void requestChooseAssetsDir(const QString &startDir = {});
+    Q_INVOKABLE bool stashPendingClipboardImage();
+    Q_INVOKABLE void stashPendingDroppedUrls(const QStringList &urls);
+    Q_INVOKABLE void clearPendingImage();
+    Q_INVOKABLE QVariantMap commitPendingImageForEditor();
+    Q_INVOKABLE bool commitPendingImageIntoRichDocument(QObject *quickTextDocument, int cursorPosition,
+                                                        int maxImageWidth = 520);
     void setAssetsDirectoryOverride(const QString &dirPath) { m_assetsOverrideDir = dirPath; }
     Q_INVOKABLE void attachHighlighter(QObject *quickTextDocument);
     Q_INVOKABLE void cyclePalette();
@@ -199,6 +211,7 @@ public:
     Q_INVOKABLE void zoomReset();
 
     Q_INVOKABLE void newDocument();
+    Q_INVOKABLE bool createNewJournalEntry();
     Q_INVOKABLE void requestOpen();
     Q_INVOKABLE bool openPath(const QString &path);
     Q_INVOKABLE void save();
@@ -223,6 +236,9 @@ public:
     static QString normalizeRawText(const QString &rawText);
     static QString defaultSampleDocument();
     static QString defaultNewFileName(const QDateTime &timestamp = QDateTime::currentDateTime());
+    static QString journalEntryFileName(const QDateTime &timestamp = QDateTime::currentDateTime());
+    static QString journalEntryDirectory(const QString &baseDir,
+                                         const QDateTime &timestamp = QDateTime::currentDateTime());
     static QString defaultSaveDirectoryPath();
     static QString expandDirectoryPath(const QString &rawPath);
     static PipPalette paletteForId(const QString &id, const Theme *theme);
@@ -245,6 +261,7 @@ signals:
     void saveSucceeded();
     void saveFailed(const QString &message);
     void autosaveTriggered();
+    void assetsFolderPicked(const QString &folderPath);
     void proofChanged();
     void dictionaryChanged();
 
@@ -268,7 +285,7 @@ private:
     Proofreader *m_proofreader = nullptr;
     FolderManager *m_folderManager = nullptr;
     bool m_persistSettings = true;
-    enum class FolderPickerPurpose { DefaultSaveDir, WorkspaceFolder };
+    enum class FolderPickerPurpose { DefaultSaveDir, WorkspaceFolder, AssetsFolder };
     FolderPickerPurpose m_folderPickerPurpose = FolderPickerPurpose::DefaultSaveDir;
     QPointer<MarkdownHighlighter> m_highlighter;
 
@@ -277,6 +294,9 @@ private:
     QString m_filePath;
     QString m_defaultFileName;
     QString m_assetsOverrideDir;
+    QString m_customAssetsDir;
+    QImage m_pendingClipboardImage;
+    QStringList m_pendingDroppedUrls;
     bool m_lastModified = false;
     QString m_renderedHtml;
     int m_wordCount = 0;

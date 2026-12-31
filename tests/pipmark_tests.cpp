@@ -1262,6 +1262,7 @@ private slots:
 
         const QString docPath = dir.filePath("preview_edit.md");
         QVERIFY(write(docPath, "Hello world\n"));
+        QVERIFY(QDir().mkpath(dir.filePath("Assets")));
         QVERIFY(backend.openPath(docPath));
         backend.setAssetsDirectoryOverride(dir.filePath("Assets"));
 
@@ -1580,6 +1581,208 @@ private slots:
         QTest::keyClick(window, Qt::Key_E, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(navPanel->isVisible());
 
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void gitRepoAssetsDirectoryAndRelativeMarkdownPathWork() {
+        QTemporaryDir dir;
+        const QString repo = dir.filePath("journal-repo");
+        const QString entryDir = repo + "/entries/2026/12";
+        QVERIFY(QDir().mkpath(repo + "/assets"));
+        QVERIFY(QDir().mkpath(entryDir));
+        QVERIFY(QProcess::execute("git", {"init", "-b", "main", repo}) == 0);
+
+        const QString entryPath = entryDir + "/2026-12-31-0830.md";
+        QVERIFY(write(entryPath, "# Entry\n"));
+
+        const QString srcPng = dir.filePath("photo.png");
+        QImage img(64, 48, QImage::Format_RGB32);
+        img.fill(Qt::green);
+        QVERIFY(img.save(srcPng, "PNG"));
+
+        Backend backend(nullptr, nullptr, false);
+        QVERIFY(backend.openPath(entryPath));
+
+        // Must resolve to <repo>/assets/2026/12 instead of flat <repo>/assets or <entryDir>/Assets.
+        QCOMPARE(backend.baseAssetsDirectory(), QDir::cleanPath(repo + "/assets"));
+        QCOMPARE(backend.assetsDirectory(), QDir::cleanPath(repo + "/assets/2026/12"));
+        QVERIFY(backend.assetsDirectoryExists());
+
+        const QVariantMap res = backend.importImagePathForEditor(QUrl::fromLocalFile(srcPng).toString());
+        QVERIFY(res.value("ok").toBool());
+        const QString absPath = res.value("absPath").toString();
+        const QString mdPath = res.value("markdownPath").toString();
+        QVERIFY2(absPath.endsWith("/assets/2026/12/2026-12-31-0830-1.png"), qPrintable(absPath));
+        QVERIFY(!QFileInfo::exists(entryDir + "/Assets"));
+        QCOMPARE(mdPath, QString("../../../assets/2026/12/2026-12-31-0830-1.png"));
+        QVERIFY(backend.statusMessage().contains("to assets/2026/12"));
+
+        // Second image for the same entry increments sequence number cleanly (-2).
+        const QVariantMap res2 = backend.importImagePathForEditor(QUrl::fromLocalFile(srcPng).toString());
+        QVERIFY(res2.value("ok").toBool());
+        QCOMPARE(res2.value("markdownPath").toString(), QString("../../../assets/2026/12/2026-12-31-0830-2.png"));
+
+        // Verify MarkdownRenderer renders and round-trips the repo-relative path cleanly.
+        const PipPalette p = Backend::paletteForId("green", nullptr);
+        const QString md = QStringLiteral("![photo](%1)").arg(mdPath);
+        const QString html = MarkdownRenderer::render(md, p, 14, entryDir, 400);
+        QVERIFY(html.contains("<img src=\"file://"));
+
+        QTextDocument doc;
+        doc.setHtml(html);
+        const QString rt = MarkdownRenderer::documentToMarkdown(&doc, entryDir, p);
+        QCOMPARE(rt, md);
+
+        // If a git repo has uppercase Assets/ instead of assets/, reuse it with YYYY/MM.
+        const QString upperRepo = dir.filePath("upper-repo");
+        QVERIFY(QDir().mkpath(upperRepo + "/Assets"));
+        QVERIFY(QDir().mkpath(upperRepo + "/entries/2027/01"));
+        QVERIFY(QProcess::execute("git", {"init", "-b", "main", upperRepo}) == 0);
+        const QString upperNote = upperRepo + "/entries/2027/01/2027-01-01-0815.md";
+        QVERIFY(write(upperNote, "# Note\n"));
+        QVERIFY(backend.openPath(upperNote));
+        QCOMPARE(backend.baseAssetsDirectory(), QDir::cleanPath(upperRepo + "/Assets"));
+        QCOMPARE(backend.assetsDirectory(), QDir::cleanPath(upperRepo + "/Assets/2027/01"));
+    }
+
+    void missingAssetsDirPromptsUserAndSavesToChosenLocation() {
+        QTemporaryDir dir;
+        const QString repo = dir.filePath("no-assets-repo");
+        const QString entryDir = repo + "/entries/2026";
+        QVERIFY(QDir().mkpath(entryDir));
+        QVERIFY(QProcess::execute("git", {"init", "-b", "main", repo}) == 0);
+        const QString entryPath = entryDir + "/note.md";
+        QVERIFY(write(entryPath, "Hello\n"));
+
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        auto *proof = new Proofreader(dir.filePath("dict.txt"));
+        auto *picker = new FakeFilePicker;
+        Backend backend(&theme, picker, false, nullptr, proof);
+        picker->setParent(&backend);
+        proof->setParent(&backend);
+        QVERIFY(backend.openPath(entryPath));
+
+        // No base assets folder exists yet.
+        QCOMPARE(backend.baseAssetsDirectory(), QDir::cleanPath(repo + "/assets"));
+        QVERIFY(!backend.assetsDirectoryExists());
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // Paste clipboard image -> prompt dialog opens instead of silently creating folder.
+        QImage clipImg(40, 30, QImage::Format_RGB32);
+        clipImg.fill(Qt::magenta);
+        auto *mime = new QMimeData;
+        mime->setImageData(clipImg);
+        QGuiApplication::clipboard()->setMimeData(mime);
+
+        auto *editor = item(window->contentItem(), "markdownEditor");
+        QVERIFY(editor);
+        editor->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
+
+        auto *dlg = window->findChild<QObject *>("assetsDirDialog");
+        QVERIFY(dlg);
+        QTRY_VERIFY(dlg->property("opened").toBool());
+        QVERIFY(!QDir(repo + "/assets").exists());
+
+        // Choose a custom assets folder and click CREATE & SAVE.
+        auto *dc = dlg->property("contentItem").value<QQuickItem *>();
+        auto *pathInput = item(dc, "assetsDirInput");
+        auto *createBtn = item(dc, "createAssetsDirButton");
+        QVERIFY(pathInput && createBtn);
+        const QString customAssets = repo + "/media/assets";
+        pathInput->setProperty("text", customAssets);
+        const QPoint createPt = createBtn->mapToScene(QPointF(createBtn->width() / 2, createBtn->height() / 2)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, createPt);
+
+        QTRY_VERIFY(!dlg->property("visible").toBool());
+        QVERIFY(QDir(customAssets).exists());
+        QTRY_VERIFY2(backend.text().contains("../../media/assets/"), qPrintable(backend.text()));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void createNewJournalEntryUsesEntriesYearMonthAndHyphenTimestamp() {
+        const QDateTime fixed(QDate(2026, 12, 31), QTime(10, 56, 42));
+        QCOMPARE(Backend::journalEntryFileName(fixed), QString("2026-12-31-105642.md"));
+        QCOMPARE(Backend::journalEntryDirectory("/tmp/j", fixed), QString("/tmp/j/entries/2026/12"));
+
+        QTemporaryDir dir;
+        const QString root = dir.filePath("Journals");
+        const QString repo = root + "/private-journal-2027";
+        QVERIFY(QDir().mkpath(repo));
+        QVERIFY(QProcess::execute("git", {"init", "-b", "main", repo}) == 0);
+
+        Backend backend(nullptr, nullptr, false);
+        QVERIFY(backend.openFolderPath(root));
+        QVERIFY(backend.createNewJournalEntry());
+
+        const QString created = backend.filePath();
+        const QString expectedPrefix = QDir::cleanPath(
+            repo + "/entries/" + QDateTime::currentDateTime().toString("yyyy/MM/"));
+        QVERIFY2(created.startsWith(expectedPrefix), qPrintable(created));
+        static const QRegularExpression nameRe("^\\d{4}-\\d{2}-\\d{2}-\\d{6}(-\\d+)?\\.md$");
+        QVERIFY2(nameRe.match(QFileInfo(created).fileName()).hasMatch(), qPrintable(created));
+        QVERIFY(QFileInfo::exists(created));
+        QVERIFY(backend.statusMessage().contains("Created journal entry:"));
+
+        // Verify button exists in both Left Nav and Top Bar inside QML.
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        auto *proof = new Proofreader(dir.filePath("dict.txt"));
+        auto *picker = new FakeFilePicker;
+        Backend uiBackend(&theme, picker, false, nullptr, proof);
+        picker->setParent(&uiBackend);
+        proof->setParent(&uiBackend);
+        QVERIFY(uiBackend.openFolderPath(root));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &uiBackend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *topBtn = item(window->contentItem(), "newJournalButton");
+        auto *navBtn = item(window->contentItem(), "navNewEntryButton");
+        QVERIFY(topBtn && topBtn->height() >= 24.0);
+        QVERIFY(navBtn && navBtn->height() >= 24.0);
+
+        const QPoint pt = navBtn->mapToScene(QPointF(navBtn->width() / 2, navBtn->height() / 2)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, pt);
+        QTRY_VERIFY2(nameRe.match(QFileInfo(uiBackend.filePath()).fileName()).hasMatch(),
+                     qPrintable(uiBackend.filePath()));
+        QVERIFY(uiBackend.filePath().contains("/private-journal-2027/entries/"));
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }

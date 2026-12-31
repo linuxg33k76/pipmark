@@ -686,7 +686,9 @@ QString relativizeAssetUrl(const QString &rawUrl, const QString &baseDir) {
         const QString local = QDir::cleanPath(QUrl(url).toLocalFile());
         const QDir dir(baseDir);
         const QString rel = QDir::fromNativeSeparators(dir.relativeFilePath(local));
-        if (rel.startsWith(QStringLiteral("Assets/")) || (!rel.startsWith(QStringLiteral("..")) && !QDir::isAbsolutePath(rel)))
+        if (rel.startsWith(QStringLiteral("Assets/"), Qt::CaseInsensitive)
+            || rel.contains(QStringLiteral("/assets/"), Qt::CaseInsensitive)
+            || (!rel.startsWith(QStringLiteral("..")) && !QDir::isAbsolutePath(rel)))
             return rel;
     }
     if (url.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive))

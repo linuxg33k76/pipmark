@@ -468,6 +468,12 @@ Item {
                 ctx.lineTo(17.5, 9)
                 ctx.stroke()
                 break
+            case "journal":
+                ctx.strokeRect(5, 4, 14, 16)
+                line(8.2, 4, 8.2, 20)
+                line(13.5, 9.5, 13.5, 14.5)
+                line(11, 12, 16, 12)
+                break
             }
 
             ctx.restore()

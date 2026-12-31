@@ -96,26 +96,52 @@ ApplicationWindow {
         return isV || isShiftIns
     }
 
+    property string pendingImagePane: "edit"
+    property int pendingImagePos: 0
+    property int pendingImageMaxW: 520
+
+    function insertEditorMarkdownAt(start, end, markdown) {
+        editor.forceActiveFocus()
+        editor.remove(start, end)
+        editor.insert(start, markdown)
+        editor.cursorPosition = start + markdown.length
+        updateCursorStats()
+        win.requestScrollCursorIntoView()
+    }
+
     function pasteIntoActivePane() {
         if (win.activePane === "preview" && backend.viewMode !== 0) {
             previewText.forceActiveFocus()
             const maxW = Math.max(180, Math.floor(previewText.width - 56))
+            if (!backend.assetsDirectoryExists() && backend.clipboardHasImage()) {
+                if (backend.stashPendingClipboardImage()) {
+                    win.pendingImagePane = "preview"
+                    win.pendingImagePos = previewText.cursorPosition
+                    win.pendingImageMaxW = maxW
+                    assetsDirDialog.open()
+                    return
+                }
+            }
             if (backend.pasteIntoRichDocument(previewText.textDocument, previewText.cursorPosition, maxW))
                 return
             previewText.paste()
             return
         }
         editor.forceActiveFocus()
+        if (!backend.assetsDirectoryExists() && backend.clipboardHasImage()) {
+            if (backend.stashPendingClipboardImage()) {
+                win.pendingImagePane = "edit"
+                win.pendingImagePos = Math.min(editor.selectionStart, editor.selectionEnd)
+                assetsDirDialog.open()
+                return
+            }
+        }
         const res = backend.pasteImageFromClipboardForEditor()
         if (res && res.handled) {
             if (res.ok && res.markdown !== undefined) {
                 const start = Math.min(editor.selectionStart, editor.selectionEnd)
                 const end = Math.max(editor.selectionStart, editor.selectionEnd)
-                editor.remove(start, end)
-                editor.insert(start, res.markdown)
-                editor.cursorPosition = start + res.markdown.length
-                updateCursorStats()
-                win.requestScrollCursorIntoView()
+                win.insertEditorMarkdownAt(start, end, res.markdown)
             }
             return
         }
@@ -203,6 +229,11 @@ ApplicationWindow {
         if (actionName === "new") {
             backend.newDocument()
             editor.forceActiveFocus()
+        } else if (actionName === "new_journal") {
+            if (backend.createNewJournalEntry()) {
+                editor.forceActiveFocus()
+                editor.cursorPosition = editor.length
+            }
         } else if (actionName === "open") {
             backend.requestOpen()
         } else if (actionName.indexOf("open_path:") === 0) {
@@ -415,6 +446,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+E"; onActivated: backend.leftNavVisible = !backend.leftNavVisible }
     Shortcut { sequence: "Ctrl+Shift+O"; onActivated: backend.requestOpenFolder() }
     Shortcut { sequence: "Ctrl+N"; onActivated: win.requestGuardedAction("new") }
+    Shortcut { sequence: "Ctrl+Shift+J"; onActivated: win.requestGuardedAction("new_journal") }
     Shortcut { sequence: "Ctrl+O"; onActivated: win.requestGuardedAction("open") }
     Shortcut { sequence: "Ctrl+S"; onActivated: backend.save() }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: backend.saveAs() }
@@ -422,7 +454,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+F"; onActivated: win.openFind() }
     Shortcut { sequence: "F3"; enabled: win.findOpen; onActivated: win.runFindNext() }
     Shortcut { sequence: "Shift+F3"; enabled: win.findOpen; onActivated: win.runFindPrev() }
-    Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !settingsDialog.opened && !dictionaryDialog.opened && !unsavedDialog.opened && !gitCommitDialog.opened; onActivated: win.closeFind() }
+    Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !settingsDialog.opened && !dictionaryDialog.opened && !unsavedDialog.opened && !gitCommitDialog.opened && !assetsDirDialog.opened; onActivated: win.closeFind() }
 
     Shortcut { sequence: "Ctrl+1"; onActivated: { backend.viewMode = 0; win.activePane = "edit"; editor.forceActiveFocus() } }
     Shortcut { sequence: "Ctrl+2"; onActivated: backend.viewMode = 1 }
@@ -667,6 +699,19 @@ ApplicationWindow {
                             }
 
                             PipButton {
+                                objectName: "newJournalButton"
+                                iconName: "journal"
+                                toolTipText: qsTr("New journal entry (Ctrl+Shift+J)")
+                                fgColor: p.accent
+                                activeBg: p.accent
+                                activeFg: p.accentFg
+                                borderColor: p.accent
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: win.requestGuardedAction("new_journal")
+                            }
+
+                            PipButton {
                                 iconName: "open"
                                 toolTipText: qsTr("Open file (Ctrl+O)")
                                 fgColor: p.fg
@@ -899,6 +944,7 @@ ApplicationWindow {
                                 return
                             win.requestGuardedAction("open_path:" + filePath)
                         }
+                        onNewJournalEntryRequested: win.requestGuardedAction("new_journal")
                         onGitPushRequested: win.requestGitPush()
                         onCollapseRequested: backend.leftNavVisible = false
                     }
@@ -1338,22 +1384,30 @@ ApplicationWindow {
                                         let insertPos = editor.positionAt(pt.x, pt.y)
                                         if (insertPos < 0)
                                             insertPos = editor.cursorPosition
-                                        const snippets = []
+                                        const imgUrls = []
                                         for (let i = 0; i < drop.urls.length; ++i) {
                                             const urlStr = drop.urls[i].toString()
-                                            if (!backend.isImageFileUrl(urlStr))
-                                                continue
-                                            const res = backend.importImagePathForEditor(urlStr)
+                                            if (backend.isImageFileUrl(urlStr))
+                                                imgUrls.push(urlStr)
+                                        }
+                                        if (imgUrls.length === 0)
+                                            return
+                                        if (!backend.assetsDirectoryExists()) {
+                                            backend.stashPendingDroppedUrls(imgUrls)
+                                            win.pendingImagePane = "edit"
+                                            win.pendingImagePos = insertPos
+                                            assetsDirDialog.open()
+                                            return
+                                        }
+                                        const snippets = []
+                                        for (let i = 0; i < imgUrls.length; ++i) {
+                                            const res = backend.importImagePathForEditor(imgUrls[i])
                                             if (res && res.ok && res.markdown !== undefined)
                                                 snippets.push(res.markdown)
                                         }
                                         if (snippets.length > 0) {
                                             const block = snippets.join("\n")
-                                            editor.forceActiveFocus()
-                                            editor.insert(insertPos, block)
-                                            editor.cursorPosition = insertPos + block.length
-                                            win.updateCursorStats()
-                                            win.requestScrollCursorIntoView()
+                                            win.insertEditorMarkdownAt(insertPos, insertPos, block)
                                         }
                                     }
                                 }
@@ -1754,14 +1808,28 @@ ApplicationWindow {
                                         const pt = previewDropArea.mapToItem(previewText, drop.x, drop.y)
                                         const dropPos = previewText.positionAt(pt.x, pt.y)
                                         const maxW = Math.max(180, Math.floor(previewText.width - 56))
+                                        const imgUrls = []
                                         for (let i = 0; i < drop.urls.length; ++i) {
                                             const urlStr = drop.urls[i].toString()
-                                            if (!backend.isImageFileUrl(urlStr))
-                                                continue
+                                            if (backend.isImageFileUrl(urlStr))
+                                                imgUrls.push(urlStr)
+                                        }
+                                        if (imgUrls.length === 0)
+                                            return
+                                        const targetPos = dropPos >= 0 ? dropPos : previewText.cursorPosition
+                                        if (!backend.assetsDirectoryExists()) {
+                                            backend.stashPendingDroppedUrls(imgUrls)
+                                            win.pendingImagePane = "preview"
+                                            win.pendingImagePos = targetPos
+                                            win.pendingImageMaxW = maxW
+                                            assetsDirDialog.open()
+                                            return
+                                        }
+                                        for (let i = 0; i < imgUrls.length; ++i) {
                                             backend.attachImageIntoRichDocument(
                                                 previewText.textDocument,
-                                                urlStr,
-                                                dropPos >= 0 ? dropPos : previewText.cursorPosition,
+                                                imgUrls[i],
+                                                targetPos,
                                                 maxW)
                                         }
                                         previewText.forceActiveFocus()
@@ -2167,6 +2235,27 @@ ApplicationWindow {
             backend.folderManager.gitCommitAndPush(message)
         }
         onPushOnlyRequested: backend.folderManager.gitPushOnly()
+    }
+
+    // === MISSING ASSETS FOLDER PROMPT ===
+    PipAssetsDirDialog {
+        id: assetsDirDialog
+        themeColors: win.p
+        fontFamily: win.monoFont
+        cornerRadius: theme.radius
+        rightToLeft: win.rightToLeft
+        onDirectoryConfirmed: function() {
+            if (win.pendingImagePane === "preview" && backend.viewMode !== 0) {
+                previewText.forceActiveFocus()
+                backend.commitPendingImageIntoRichDocument(
+                    previewText.textDocument, win.pendingImagePos, win.pendingImageMaxW)
+                return
+            }
+            const res = backend.commitPendingImageForEditor()
+            if (res && res.ok && res.markdown !== undefined)
+                win.insertEditorMarkdownAt(win.pendingImagePos, win.pendingImagePos, res.markdown)
+        }
+        onCancelled: backend.clearPendingImage()
     }
 
     // === UNSAVED CHANGES GUARD ===

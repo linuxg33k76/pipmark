@@ -11,6 +11,7 @@
         <file alias="ProofreadPanel.qml">ProofreadPanel.qml</file>
         <file alias="FolderNavPanel.qml">FolderNavPanel.qml</file>
         <file alias="PipGitCommitDialog.qml">PipGitCommitDialog.qml</file>
+        <file alias="PipAssetsDirDialog.qml">PipAssetsDirDialog.qml</file>
         <file alias="PipUnsavedDialog.qml">PipUnsavedDialog.qml</file>
         <file alias="pipmark.svg">../share/pipmark.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>

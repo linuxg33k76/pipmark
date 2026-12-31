@@ -322,6 +322,8 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QOb
             return;
         if (m_folderPickerPurpose == FolderPickerPurpose::WorkspaceFolder)
             openFolderPath(url.toLocalFile());
+        else if (m_folderPickerPurpose == FolderPickerPurpose::AssetsFolder)
+            emit assetsFolderPicked(url.toLocalFile());
         else
             setDefaultSaveDir(url.toLocalFile());
     });
@@ -393,6 +395,17 @@ Backend::~Backend() = default;
 
 QString Backend::defaultNewFileName(const QDateTime &timestamp) {
     return timestamp.toString(QStringLiteral("yyyy-MM-dd_HHmmss")) + QStringLiteral(".md");
+}
+
+QString Backend::journalEntryFileName(const QDateTime &timestamp) {
+    return timestamp.toString(QStringLiteral("yyyy-MM-dd-HHmmss")) + QStringLiteral(".md");
+}
+
+QString Backend::journalEntryDirectory(const QString &baseDir, const QDateTime &timestamp) {
+    return QDir::cleanPath(
+        QDir(baseDir).filePath(QStringLiteral("entries/%1/%2")
+                                   .arg(timestamp.toString(QStringLiteral("yyyy")),
+                                        timestamp.toString(QStringLiteral("MM")))));
 }
 
 QString Backend::defaultSaveDirectoryPath() {
@@ -971,13 +984,240 @@ void insertImageIntoTextDocument(QTextDocument *td, int cursorPosition, const QS
 
 } // namespace
 
+namespace {
+
+QString resolveRepoAssetsDir(const QString &repoRoot) {
+    const QDir root(repoRoot);
+    const QString lower = root.filePath(QStringLiteral("assets"));
+    if (QFileInfo(lower).isDir())
+        return QDir::cleanPath(lower);
+    const QString upper = root.filePath(QStringLiteral("Assets"));
+    if (QFileInfo(upper).isDir())
+        return QDir::cleanPath(upper);
+    // Default to lowercase `assets` inside git repositories (matches ~/Journals/private-journal-2027).
+    return QDir::cleanPath(lower);
+}
+
+// Extracts YYYY/MM from a dated entry filename (e.g. 2027-01-01-0815.md) or
+// an enclosing entries/YYYY/MM/ directory path; falls back to the current date.
+QString resolveEntryYearMonthSubdir(const QString &filePath) {
+    if (!filePath.isEmpty()) {
+        const QString base = QFileInfo(filePath).completeBaseName();
+        static const QRegularExpression fileDateRe(QStringLiteral("^(\\d{4})-(\\d{2})-\\d{2}"));
+        if (const auto m = fileDateRe.match(base); m.hasMatch())
+            return m.captured(1) + QLatin1Char('/') + m.captured(2);
+
+        const QString norm = QDir::fromNativeSeparators(filePath);
+        static const QRegularExpression dirDateRe(QStringLiteral("/entries/(\\d{4})/(\\d{2})(?:/|$)"));
+        if (const auto dm = dirDateRe.match(norm); dm.hasMatch())
+            return dm.captured(1) + QLatin1Char('/') + dm.captured(2);
+    }
+    return QDateTime::currentDateTime().toString(QStringLiteral("yyyy/MM"));
+}
+
+// Returns the dated entry stem (e.g. "2027-01-01-0815") if the open file is a
+// journal entry so attached photos match their entry name (2027-01-01-0815-1.jpg).
+QString datedEntryStem(const QString &filePath) {
+    if (filePath.isEmpty())
+        return {};
+    const QString base = QFileInfo(filePath).completeBaseName();
+    static const QRegularExpression entryDateRe(QStringLiteral("^\\d{4}-\\d{2}-\\d{2}(?:[-_]\\d{4,6})?$"));
+    return entryDateRe.match(base).hasMatch() ? base : QString();
+}
+
+int nextEntryAssetSequence(const QDir &assetsDir, const QString &entryStem) {
+    int maxSeq = 0;
+    const QString prefix = entryStem + QLatin1Char('-');
+    const QFileInfoList existing = assetsDir.entryInfoList(QStringList{prefix + QLatin1Char('*')}, QDir::Files);
+    static const QRegularExpression seqRe(QStringLiteral("^(\\d+)\\."));
+    for (const QFileInfo &fi : existing) {
+        const QString name = fi.fileName();
+        if (!name.startsWith(prefix))
+            continue;
+        const auto m = seqRe.match(name.mid(prefix.size()));
+        if (m.hasMatch())
+            maxSeq = qMax(maxSeq, m.captured(1).toInt());
+    }
+    return maxSeq + 1;
+}
+
+} // namespace
+
+QString Backend::baseAssetsDirectory() const {
+    if (!m_assetsOverrideDir.isEmpty())
+        return m_assetsOverrideDir;
+    if (!m_customAssetsDir.isEmpty())
+        return m_customAssetsDir;
+    if (!m_filePath.isEmpty()) {
+        const QString repoRoot = FolderManager::findEnclosingGitRepo(m_filePath);
+        if (!repoRoot.isEmpty())
+            return resolveRepoAssetsDir(repoRoot);
+        return QFileInfo(m_filePath).dir().filePath(QStringLiteral("Assets"));
+    }
+    if (m_folderManager && m_folderManager->hasGitRepo())
+        return resolveRepoAssetsDir(m_folderManager->gitRepoRoot());
+    const QString base = m_defaultSaveDir.isEmpty() ? defaultSaveDirectoryPath() : m_defaultSaveDir;
+    return QDir(base).filePath(QStringLiteral("Assets"));
+}
+
 QString Backend::assetsDirectory() const {
     if (!m_assetsOverrideDir.isEmpty())
         return m_assetsOverrideDir;
-    if (!m_filePath.isEmpty())
-        return QFileInfo(m_filePath).dir().filePath(QStringLiteral("Assets"));
-    const QString base = m_defaultSaveDir.isEmpty() ? defaultSaveDirectoryPath() : m_defaultSaveDir;
-    return QDir(base).filePath(QStringLiteral("Assets"));
+    const QString base = baseAssetsDirectory();
+    const bool inGitContext = (!m_filePath.isEmpty() && !FolderManager::findEnclosingGitRepo(m_filePath).isEmpty())
+                              || (m_filePath.isEmpty() && m_folderManager && m_folderManager->hasGitRepo());
+    if (inGitContext)
+        return QDir::cleanPath(QDir(base).filePath(resolveEntryYearMonthSubdir(m_filePath)));
+    return base;
+}
+
+bool Backend::assetsDirectoryExists() const {
+    const QString dir = baseAssetsDirectory();
+    return !dir.isEmpty() && QFileInfo(dir).isDir();
+}
+
+bool Backend::clipboardHasImage() const {
+    const QClipboard *cb = QGuiApplication::clipboard();
+    if (!cb)
+        return false;
+    if (!readClipboardImage(cb).isNull())
+        return true;
+    const QMimeData *mime = cb->mimeData();
+    if (mime && mime->hasUrls()) {
+        for (const QUrl &url : mime->urls()) {
+            if (url.isLocalFile() && isImageFileUrl(url.toLocalFile()))
+                return true;
+        }
+    }
+    return false;
+}
+
+QVariantMap Backend::createAssetsDirectory(const QString &rawPath) {
+    const QString trimmed = rawPath.trimmed();
+    if (trimmed.isEmpty()) {
+        const QString msg = tr("Enter an assets folder path.");
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), msg}};
+    }
+    const QString resolved = expandDirectoryPath(trimmed);
+    QString err;
+    if (!ensureSaveDirectoryReady(resolved, &err)) {
+        setStatus(err, true);
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), err}};
+    }
+    m_customAssetsDir = resolved;
+    setStatus(tr("Assets folder ready: %1").arg(QFileInfo(resolved).fileName()));
+    return {{QStringLiteral("ok"), true}, {QStringLiteral("path"), resolved}, {QStringLiteral("error"), QString()}};
+}
+
+void Backend::requestChooseAssetsDir(const QString &startDir) {
+    m_folderPickerPurpose = FolderPickerPurpose::AssetsFolder;
+    QString start = startDir.trimmed();
+    if (start.isEmpty())
+        start = QFileInfo(assetsDirectory()).absolutePath();
+    else
+        start = expandDirectoryPath(start);
+    while (!start.isEmpty() && !QDir(start).exists()) {
+        QDir d(start);
+        if (!d.cdUp()) {
+            start = QDir::homePath();
+            break;
+        }
+        start = d.absolutePath();
+    }
+    m_filePicker->openFolder(start.isEmpty() ? QDir::homePath() : start);
+}
+
+bool Backend::stashPendingClipboardImage() {
+    clearPendingImage();
+    const QClipboard *cb = QGuiApplication::clipboard();
+    if (!cb)
+        return false;
+    const QImage img = readClipboardImage(cb);
+    if (!img.isNull()) {
+        m_pendingClipboardImage = img;
+        return true;
+    }
+    const QMimeData *mime = cb->mimeData();
+    if (mime && mime->hasUrls()) {
+        for (const QUrl &url : mime->urls()) {
+            if (url.isLocalFile() && isImageFileUrl(url.toLocalFile()))
+                m_pendingDroppedUrls.append(url.toString());
+        }
+        return !m_pendingDroppedUrls.isEmpty();
+    }
+    return false;
+}
+
+void Backend::stashPendingDroppedUrls(const QStringList &urls) {
+    clearPendingImage();
+    for (const QString &u : urls) {
+        if (isImageFileUrl(u))
+            m_pendingDroppedUrls.append(u);
+    }
+}
+
+void Backend::clearPendingImage() {
+    m_pendingClipboardImage = QImage();
+    m_pendingDroppedUrls.clear();
+}
+
+QVariantMap Backend::commitPendingImageForEditor() {
+    if (!m_pendingClipboardImage.isNull()) {
+        const QImage img = m_pendingClipboardImage;
+        clearPendingImage();
+        QVariantMap res = saveImageToAssets(img, QStringLiteral("pasted-image"), QStringLiteral("png"));
+        res.insert(QStringLiteral("handled"), true);
+        return res;
+    }
+    if (!m_pendingDroppedUrls.isEmpty()) {
+        const QStringList urls = m_pendingDroppedUrls;
+        clearPendingImage();
+        QStringList snippets;
+        for (const QString &u : urls) {
+            const QVariantMap res = importLocalImageFile(u);
+            if (res.value(QStringLiteral("ok")).toBool())
+                snippets.append(res.value(QStringLiteral("markdown")).toString());
+        }
+        return {
+            {QStringLiteral("handled"), true},
+            {QStringLiteral("ok"), !snippets.isEmpty()},
+            {QStringLiteral("markdown"), snippets.join(QStringLiteral("\n"))},
+        };
+    }
+    return {{QStringLiteral("handled"), false}};
+}
+
+bool Backend::commitPendingImageIntoRichDocument(QObject *quickTextDocument, int cursorPosition,
+                                                 int maxImageWidth) {
+    auto *qtd = qobject_cast<QQuickTextDocument *>(quickTextDocument);
+    if (!qtd || !qtd->textDocument()) {
+        clearPendingImage();
+        return false;
+    }
+    if (!m_pendingClipboardImage.isNull()) {
+        const QImage img = m_pendingClipboardImage;
+        clearPendingImage();
+        const QVariantMap res = saveImageToAssets(img, QStringLiteral("pasted-image"), QStringLiteral("png"));
+        if (!res.value(QStringLiteral("ok")).toBool())
+            return false;
+        insertImageIntoTextDocument(qtd->textDocument(), cursorPosition,
+                                    res.value(QStringLiteral("absPath")).toString(),
+                                    res.value(QStringLiteral("alt")).toString(),
+                                    maxImageWidth);
+        updateTextFromPreviewDocument(quickTextDocument);
+        return true;
+    }
+    if (!m_pendingDroppedUrls.isEmpty()) {
+        const QStringList urls = m_pendingDroppedUrls;
+        clearPendingImage();
+        bool inserted = false;
+        for (const QString &u : urls) {
+            if (attachImageIntoRichDocument(quickTextDocument, u, cursorPosition, maxImageWidth))
+                inserted = true;
+        }
+        return inserted;
+    }
+    return false;
 }
 
 bool Backend::isImageFileUrl(const QString &pathOrUrl) const {
@@ -1016,15 +1256,27 @@ QVariantMap Backend::saveImageToAssets(const QImage &image, const QString &hint,
     const bool useJpeg = (pref == QStringLiteral("jpg") || pref == QStringLiteral("jpeg"))
                          && !scaled.hasAlphaChannel();
     const QString ext = useJpeg ? QStringLiteral("jpg") : QStringLiteral("png");
-    const QString stem = sanitizeFileStem(hint);
-    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
-
-    QString fileName = QStringLiteral("%1-%2.%3").arg(stamp, stem, ext);
-    QString absPath = assetsDir.filePath(fileName);
-    int suffix = 2;
-    while (QFileInfo::exists(absPath)) {
-        fileName = QStringLiteral("%1-%2-%3.%4").arg(stamp, stem).arg(suffix++).arg(ext);
+    const QString entryStem = datedEntryStem(m_filePath);
+    QString stem;
+    QString fileName;
+    QString absPath;
+    if (!entryStem.isEmpty()) {
+        int seq = nextEntryAssetSequence(assetsDir, entryStem);
+        do {
+            stem = QStringLiteral("%1-%2").arg(entryStem).arg(seq++);
+            fileName = stem + QLatin1Char('.') + ext;
+            absPath = assetsDir.filePath(fileName);
+        } while (QFileInfo::exists(absPath));
+    } else {
+        stem = sanitizeFileStem(hint);
+        const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+        fileName = QStringLiteral("%1-%2.%3").arg(stamp, stem, ext);
         absPath = assetsDir.filePath(fileName);
+        int suffix = 2;
+        while (QFileInfo::exists(absPath)) {
+            fileName = QStringLiteral("%1-%2-%3.%4").arg(stamp, stem).arg(suffix++).arg(ext);
+            absPath = assetsDir.filePath(fileName);
+        }
     }
 
     QSaveFile out(absPath);
@@ -1045,11 +1297,15 @@ QVariantMap Backend::saveImageToAssets(const QImage &image, const QString &hint,
 
     const bool useRelative = !m_filePath.isEmpty() && m_assetsOverrideDir.isEmpty();
     const QString mdPath = useRelative
-        ? (QStringLiteral("Assets/") + fileName)
+        ? QDir::fromNativeSeparators(QFileInfo(m_filePath).dir().relativeFilePath(absPath))
         : absPath;
     const QString safeMdPath = mdPath.contains(' ') ? (QStringLiteral("<") + mdPath + QStringLiteral(">")) : mdPath;
     const qint64 bytes = QFileInfo(absPath).size();
-    setStatus(tr("Saved image (%1 KB) to Assets").arg(qMax<qint64>(1, bytes / 1024)));
+    const QString baseAssets = baseAssetsDirectory();
+    const QString displayDir = QDir::fromNativeSeparators(QFileInfo(baseAssets).dir().relativeFilePath(assetsDirPath));
+    setStatus(tr("Saved image (%1 KB) to %2")
+                  .arg(qMax<qint64>(1, bytes / 1024))
+                  .arg(displayDir));
 
     return {
         {QStringLiteral("ok"), true},
@@ -1391,6 +1647,8 @@ void Backend::attachHighlighter(QObject *quickTextDocument) {
 void Backend::newDocument() {
     m_autosaveTimer.stop();
     m_filePath.clear();
+    m_customAssetsDir.clear();
+    clearPendingImage();
     m_defaultFileName = defaultNewFileName();
     m_text.clear();
     m_savedText.clear();
@@ -1409,6 +1667,61 @@ void Backend::newDocument() {
     if (m_folderManager)
         m_folderManager->setActiveFilePath({});
     setStatus(tr("New holotape initialized"));
+}
+
+bool Backend::createNewJournalEntry() {
+    QString baseDir;
+    if (m_folderManager && m_folderManager->hasGitRepo()) {
+        baseDir = m_folderManager->gitRepoRoot();
+    } else if (!m_filePath.isEmpty()) {
+        const QString repoRoot = FolderManager::findEnclosingGitRepo(m_filePath);
+        baseDir = !repoRoot.isEmpty() ? repoRoot : QFileInfo(m_filePath).absolutePath();
+    } else if (m_folderManager && m_folderManager->hasFolder()) {
+        baseDir = m_folderManager->rootPath();
+    } else {
+        baseDir = m_defaultSaveDir.isEmpty() ? defaultSaveDirectoryPath() : m_defaultSaveDir;
+    }
+
+    const QDateTime now = QDateTime::currentDateTime();
+    const QString targetDirPath = journalEntryDirectory(baseDir, now);
+    QDir targetDir(targetDirPath);
+    if (!targetDir.exists() && !targetDir.mkpath(QStringLiteral("."))) {
+        setStatus(tr("Could not create folder: %1").arg(targetDirPath), true);
+        return false;
+    }
+
+    const QString baseName = journalEntryFileName(now);
+    const QString stem = baseName.left(baseName.size() - 3);
+    QString fileName = baseName;
+    QString absPath = targetDir.filePath(fileName);
+    int suffix = 2;
+    while (QFileInfo::exists(absPath)) {
+        fileName = QStringLiteral("%1-%2.md").arg(stem).arg(suffix++);
+        absPath = targetDir.filePath(fileName);
+    }
+
+    const QString initialContent = QStringLiteral("# %1\n\n")
+                                       .arg(now.toString(QStringLiteral("yyyy-MM-dd — HH:mm")));
+    QSaveFile file(absPath);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly)) {
+        setStatus(tr("Could not save %1: %2").arg(fileName, file.errorString()), true);
+        return false;
+    }
+    const QByteArray bytes = initialContent.toUtf8();
+    if (file.write(bytes) != bytes.size() || !file.commit()) {
+        setStatus(tr("Could not save %1: %2").arg(fileName, file.errorString()), true);
+        return false;
+    }
+
+    if (!openPath(absPath))
+        return false;
+    if (m_folderManager && m_folderManager->hasFolder()) {
+        m_folderManager->refresh();
+        m_folderManager->setActiveFilePath(absPath);
+    }
+    setStatus(tr("Created journal entry: %1").arg(fileName));
+    return true;
 }
 
 void Backend::loadSampleDocument() {
@@ -1456,6 +1769,8 @@ bool Backend::openPath(const QString &path) {
     contents.replace(QChar('\r'), QChar('\n'));
     m_autosaveTimer.stop();
     m_filePath = QFileInfo(path).absoluteFilePath();
+    m_customAssetsDir.clear();
+    clearPendingImage();
     m_text = contents;
     m_savedText = contents;
     m_lastModified = false;
