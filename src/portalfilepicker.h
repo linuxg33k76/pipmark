@@ -20,12 +20,13 @@ public:
 
     void openFile(const QString &folder = {}) override;
     void saveFile(const QUrl &suggestedUrl) override;
+    void openFolder(const QString &folder = {}) override;
 
 private slots:
     void handleResponse(uint response, const QVariantMap &results);
 
 private:
-    enum class Action { None, Open, Save };
+    enum class Action { None, Open, Save, Folder };
 
     void requestFile(const QString &method, const QString &title, QVariantMap options, Action action);
     bool connectToRequestPath(const QString &path);

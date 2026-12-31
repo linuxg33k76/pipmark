@@ -143,6 +143,15 @@ void PortalFilePicker::saveFile(const QUrl &suggestedUrl) {
     requestFile(QStringLiteral("SaveFile"), tr("Save File"), options, Action::Save);
 }
 
+void PortalFilePicker::openFolder(const QString &folder) {
+    QVariantMap options;
+    options.insert(QStringLiteral("accept_label"), tr("Select"));
+    options.insert(QStringLiteral("modal"), true);
+    options.insert(QStringLiteral("directory"), true);
+    options.insert(QStringLiteral("current_folder"), portalPathBytes(existingFolderOrHome(folder)));
+    requestFile(QStringLiteral("OpenFile"), tr("Select Default Save Folder"), options, Action::Folder);
+}
+
 bool PortalFilePicker::connectToRequestPath(const QString &path) {
     m_pendingPath = path;
     return m_bus.connect(
@@ -251,6 +260,8 @@ void PortalFilePicker::handleResponse(uint response, const QVariantMap &results)
         emit openSelected(url);
     else if (action == Action::Save)
         emit saveSelected(url);
+    else if (action == Action::Folder)
+        emit folderSelected(url);
 }
 
 void PortalFilePicker::clearPending() {

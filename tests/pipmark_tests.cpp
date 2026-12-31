@@ -33,7 +33,8 @@ class FakeFilePicker : public FilePicker {
     Q_OBJECT
 public:
     explicit FakeFilePicker(QObject *parent = nullptr) : FilePicker(parent) {}
-    void openFile(const QString & = {}) override {
+    void openFile(const QString &folder = {}) override {
+        lastOpenFolder = folder;
         if (!nextOpen.isEmpty())
             emit openSelected(QUrl::fromLocalFile(nextOpen));
     }
@@ -42,8 +43,16 @@ public:
         if (!nextSave.isEmpty())
             emit saveSelected(QUrl::fromLocalFile(nextSave));
     }
+    void openFolder(const QString &folder = {}) override {
+        lastFolderRequest = folder;
+        if (!nextFolder.isEmpty())
+            emit folderSelected(QUrl::fromLocalFile(nextFolder));
+    }
     QString nextOpen;
     QString nextSave;
+    QString nextFolder;
+    QString lastOpenFolder;
+    QString lastFolderRequest;
     QUrl lastSuggestedUrl;
 };
 
@@ -1317,6 +1326,106 @@ private slots:
         QTRY_VERIFY(!menu->property("visible").toBool());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void defaultSaveDirectoryDefaultsToPipMark3000AndIsCustomizable() {
+        QTemporaryDir dir;
+        auto *picker = new FakeFilePicker;
+        Backend backend(nullptr, picker, false);
+        picker->setParent(&backend);
+
+        // Default is ~/PipMark3000.
+        QCOMPARE(backend.defaultSaveDir(), QDir::home().filePath("PipMark3000"));
+        QCOMPARE(backend.defaultSaveDirDisplay(), QString("~/PipMark3000"));
+
+        // Tilde expansion & empty reset.
+        QCOMPARE(Backend::expandDirectoryPath("~/CustomNotes"), QDir::home().filePath("CustomNotes"));
+        QCOMPARE(Backend::expandDirectoryPath("   "), QDir::home().filePath("PipMark3000"));
+
+        // Custom directory via setter and folder picker.
+        const QString customDir = dir.filePath("MyVaultNotes");
+        backend.setDefaultSaveDir(customDir);
+        QCOMPARE(backend.defaultSaveDir(), QDir::cleanPath(customDir));
+
+        backend.newDocument();
+        picker->nextSave.clear();
+        backend.saveAs();
+        QCOMPARE(QFileInfo(picker->lastSuggestedUrl.toLocalFile()).absolutePath(), QDir::cleanPath(customDir));
+        QCOMPARE(QFileInfo(picker->lastSuggestedUrl.toLocalFile()).fileName(), backend.fileName());
+        QVERIFY(QDir(customDir).exists());
+
+        picker->nextOpen.clear();
+        backend.requestOpen();
+        QCOMPARE(picker->lastOpenFolder, QDir::cleanPath(customDir));
+
+        const QString pickedDir = dir.filePath("PickedFolder");
+        picker->nextFolder = pickedDir;
+        backend.requestChooseSaveDir();
+        QCOMPARE(backend.defaultSaveDir(), QDir::cleanPath(pickedDir));
+
+        backend.resetDefaultSaveDir();
+        QCOMPARE(backend.defaultSaveDir(), QDir::home().filePath("PipMark3000"));
+
+        // Verify System Settings UI exposes input, Browse, and Reset controls.
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        auto *proof = new Proofreader(dir.filePath("dict.txt"));
+        auto *uiPicker = new FakeFilePicker;
+        Backend uiBackend(&theme, uiPicker, false, nullptr, proof);
+        uiPicker->setParent(&uiBackend);
+        proof->setParent(&uiBackend);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &uiBackend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *settings = window->findChild<QObject *>("settingsDialog");
+        QVERIFY(settings);
+        QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
+        QTRY_VERIFY(settings->property("opened").toBool());
+        auto *sc = settings->property("contentItem").value<QQuickItem *>();
+        auto *dirInput = item(sc, "defaultSaveDirInput");
+        auto *browseBtn = item(sc, "browseSaveDirButton");
+        auto *resetBtn = item(sc, "resetSaveDirButton");
+        QVERIFY(dirInput && browseBtn && resetBtn);
+        QCOMPARE(dirInput->property("text").toString(), QString("~/PipMark3000"));
+        QVERIFY(browseBtn->height() >= 24.0 && resetBtn->height() >= 24.0);
+
+        // File path instead of folder fails validation cleanly and shows inline error.
+        const QString notADir = dir.filePath("existing_file.txt");
+        QVERIFY(write(notADir, "nope"));
+        const QVariantMap badRes = backend.validateAndSetDefaultSaveDir(notADir);
+        QVERIFY(!badRes.value("ok").toBool());
+        QVERIFY(badRes.value("error").toString().contains("file, not a folder"));
+
+        // Editing path & resetting updates backend and UI cleanly.
+        dirInput->setProperty("text", notADir);
+        QMetaObject::invokeMethod(settings, "applyDefaultSaveDirText");
+        auto *dirErr = item(sc, "defaultSaveDirErrorLabel");
+        QVERIFY(dirErr);
+        QTRY_VERIFY(dirErr->isVisible());
+        QCOMPARE(dirInput->property("text").toString(), notADir);
+
+        dirInput->setProperty("text", customDir);
+        QMetaObject::invokeMethod(settings, "applyDefaultSaveDirText");
+        QCOMPARE(uiBackend.defaultSaveDir(), QDir::cleanPath(customDir));
+        QTRY_VERIFY(!dirErr->isVisible());
+
+        const QPoint resetPt = resetBtn->mapToScene(QPointF(resetBtn->width() / 2, resetBtn->height() / 2)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, resetPt);
+        QTRY_COMPARE(uiBackend.defaultSaveDir(), QDir::home().filePath("PipMark3000"));
+        QCOMPARE(dirInput->property("text").toString(), QString("~/PipMark3000"));
+
         QCoreApplication::removeTranslator(&translator);
     }
 };

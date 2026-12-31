@@ -315,6 +315,10 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QOb
         if (url.isLocalFile())
             saveToPath(url.toLocalFile());
     });
+    connect(m_filePicker, &FilePicker::folderSelected, this, [this](const QUrl &url) {
+        if (url.isLocalFile())
+            setDefaultSaveDir(url.toLocalFile());
+    });
     connect(m_filePicker, &FilePicker::failed, this, [this](const QString &msg, bool) {
         setStatus(msg, true);
     });
@@ -354,6 +358,33 @@ Backend::~Backend() = default;
 
 QString Backend::defaultNewFileName(const QDateTime &timestamp) {
     return timestamp.toString(QStringLiteral("yyyy-MM-dd_HHmmss")) + QStringLiteral(".md");
+}
+
+QString Backend::defaultSaveDirectoryPath() {
+    return QDir::home().filePath(QStringLiteral("PipMark3000"));
+}
+
+QString Backend::expandDirectoryPath(const QString &rawPath) {
+    QString path = rawPath.trimmed();
+    if (path.isEmpty())
+        return defaultSaveDirectoryPath();
+    if (path == QStringLiteral("~"))
+        return QDir::homePath();
+    if (path.startsWith(QStringLiteral("~/")))
+        path = QDir::homePath() + path.mid(1);
+    QFileInfo fi(path);
+    if (fi.isRelative())
+        path = QDir::home().filePath(path);
+    return QDir::cleanPath(path);
+}
+
+QString Backend::defaultSaveDirDisplay() const {
+    const QString home = QDir::homePath();
+    if (m_defaultSaveDir == home)
+        return QStringLiteral("~");
+    if (m_defaultSaveDir.startsWith(home + QLatin1Char('/')))
+        return QStringLiteral("~/") + m_defaultSaveDir.mid(home.size() + 1);
+    return m_defaultSaveDir;
 }
 
 QString Backend::fileName() const {
@@ -525,6 +556,76 @@ void Backend::setAutosaveDelaySeconds(int seconds) {
     if (m_autosaveTimer.isActive())
         scheduleAutosave();
     setStatus(tr("Autosave delay: %1s").arg(m_autosaveDelaySeconds));
+}
+
+namespace {
+
+bool ensureSaveDirectoryReady(const QString &resolved, QString *errorOut) {
+    const QFileInfo fi(resolved);
+    if (fi.exists()) {
+        if (!fi.isDir()) {
+            if (errorOut)
+                *errorOut = Backend::tr("Path is a file, not a folder: %1").arg(resolved);
+            return false;
+        }
+        if (!fi.isWritable()) {
+            if (errorOut)
+                *errorOut = Backend::tr("Folder is not writable: %1").arg(resolved);
+            return false;
+        }
+        return true;
+    }
+    QDir dir(resolved);
+    if (!dir.mkpath(QStringLiteral("."))) {
+        if (errorOut)
+            *errorOut = Backend::tr("Could not create folder: %1").arg(resolved);
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+void Backend::setDefaultSaveDir(const QString &path) {
+    validateAndSetDefaultSaveDir(path);
+}
+
+QVariantMap Backend::validateAndSetDefaultSaveDir(const QString &path) {
+    const QString resolved = expandDirectoryPath(path);
+    QString err;
+    if (!ensureSaveDirectoryReady(resolved, &err)) {
+        setStatus(err, true);
+        return {
+            {QStringLiteral("ok"), false},
+            {QStringLiteral("error"), err},
+            {QStringLiteral("path"), m_defaultSaveDir},
+            {QStringLiteral("display"), defaultSaveDirDisplay()},
+        };
+    }
+
+    if (m_defaultSaveDir != resolved) {
+        m_defaultSaveDir = resolved;
+        emit settingsChanged();
+        saveSettings();
+        setStatus(tr("Default save folder: %1").arg(defaultSaveDirDisplay()));
+    }
+    return {
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("error"), QString()},
+        {QStringLiteral("path"), m_defaultSaveDir},
+        {QStringLiteral("display"), defaultSaveDirDisplay()},
+    };
+}
+
+void Backend::requestChooseSaveDir() {
+    QString err;
+    if (!ensureSaveDirectoryReady(m_defaultSaveDir, &err))
+        setStatus(err, true);
+    m_filePicker->openFolder(m_defaultSaveDir);
+}
+
+void Backend::resetDefaultSaveDir() {
+    setDefaultSaveDir(defaultSaveDirectoryPath());
 }
 
 void Backend::setAutosavePaused(bool paused) {
@@ -791,8 +892,8 @@ QString Backend::assetsDirectory() const {
         return m_assetsOverrideDir;
     if (!m_filePath.isEmpty())
         return QFileInfo(m_filePath).dir().filePath(QStringLiteral("Assets"));
-    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    return QDir(dataDir.isEmpty() ? QDir::tempPath() : dataDir).filePath(QStringLiteral("Assets"));
+    const QString base = m_defaultSaveDir.isEmpty() ? defaultSaveDirectoryPath() : m_defaultSaveDir;
+    return QDir(base).filePath(QStringLiteral("Assets"));
 }
 
 bool Backend::isImageFileUrl(const QString &pathOrUrl) const {
@@ -1245,7 +1346,16 @@ void Backend::loadSampleDocument() {
 }
 
 void Backend::requestOpen() {
-    const QString folder = m_filePath.isEmpty() ? QDir::homePath() : QFileInfo(m_filePath).absolutePath();
+    QString folder = m_filePath.isEmpty()
+        ? (m_defaultSaveDir.isEmpty() ? defaultSaveDirectoryPath() : m_defaultSaveDir)
+        : QFileInfo(m_filePath).absolutePath();
+    if (m_filePath.isEmpty()) {
+        QString err;
+        if (!ensureSaveDirectoryReady(folder, &err)) {
+            setStatus(err, true);
+            folder = QDir::homePath();
+        }
+    }
     m_filePicker->openFile(folder);
 }
 
@@ -1293,10 +1403,17 @@ void Backend::save() {
 
 void Backend::saveAs() {
     const QString suggestedName = m_defaultFileName.isEmpty() ? defaultNewFileName() : m_defaultFileName;
-    const QUrl suggested = m_filePath.isEmpty()
-        ? QUrl::fromLocalFile(QDir::home().filePath(suggestedName))
-        : QUrl::fromLocalFile(m_filePath);
-    m_filePicker->saveFile(suggested);
+    if (m_filePath.isEmpty()) {
+        QString saveDir = m_defaultSaveDir.isEmpty() ? defaultSaveDirectoryPath() : m_defaultSaveDir;
+        QString err;
+        if (!ensureSaveDirectoryReady(saveDir, &err)) {
+            setStatus(err, true);
+            saveDir = QDir::homePath();
+        }
+        m_filePicker->saveFile(QUrl::fromLocalFile(QDir(saveDir).filePath(suggestedName)));
+        return;
+    }
+    m_filePicker->saveFile(QUrl::fromLocalFile(m_filePath));
 }
 
 bool Backend::saveToPath(const QString &path, bool isAutoSave) {
@@ -1584,6 +1701,7 @@ QVariantMap Backend::findPrev(const QString &query, bool caseSensitive, int befo
 }
 
 void Backend::loadSettings() {
+    m_defaultSaveDir = defaultSaveDirectoryPath();
     if (!m_persistSettings)
         return;
     QSettings settings(QStringLiteral("omarchy"), QStringLiteral("pipmark"));
@@ -1605,6 +1723,8 @@ void Backend::loadSettings() {
     m_fontSize = qBound(10, settings.value(QStringLiteral("fontSize"), 14).toInt(), 28);
     m_autosaveEnabled = settings.value(QStringLiteral("autosaveEnabled"), true).toBool();
     m_autosaveDelaySeconds = qBound(1, settings.value(QStringLiteral("autosaveDelaySeconds"), 5).toInt(), 300);
+    m_defaultSaveDir = expandDirectoryPath(
+        settings.value(QStringLiteral("defaultSaveDir"), defaultSaveDirectoryPath()).toString());
     m_spellCheckEnabled = settings.value(QStringLiteral("spellCheckEnabled"), true).toBool();
     m_grammarCheckEnabled = settings.value(QStringLiteral("grammarCheckEnabled"), true).toBool();
 }
@@ -1625,6 +1745,7 @@ void Backend::saveSettings() {
     settings.setValue(QStringLiteral("fontSize"), m_fontSize);
     settings.setValue(QStringLiteral("autosaveEnabled"), m_autosaveEnabled);
     settings.setValue(QStringLiteral("autosaveDelaySeconds"), m_autosaveDelaySeconds);
+    settings.setValue(QStringLiteral("defaultSaveDir"), m_defaultSaveDir);
     settings.setValue(QStringLiteral("spellCheckEnabled"), m_spellCheckEnabled);
     settings.setValue(QStringLiteral("grammarCheckEnabled"), m_grammarCheckEnabled);
 }

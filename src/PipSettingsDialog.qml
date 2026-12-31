@@ -34,6 +34,7 @@ Popup {
 
     readonly property var delayPresets: [3, 5, 10, 30, 60]
     readonly property var scrollPresets: [0.5, 1.0, 1.5, 2.0, 3.0, 5.0]
+    property string saveDirError: ""
 
     function formatSpeed(val) {
         return Number(val).toFixed(1)
@@ -54,9 +55,22 @@ Popup {
         scrollSpeedInput.text = root.formatSpeed(backend.scrollSpeed)
     }
 
+    function applyDefaultSaveDirText() {
+        const res = backend.validateAndSetDefaultSaveDir(defaultSaveDirInput.text)
+        if (res && res.ok) {
+            saveDirError = ""
+            defaultSaveDirInput.text = backend.defaultSaveDirDisplay
+            return true
+        }
+        saveDirError = (res && res.error) ? res.error : qsTr("Could not create folder: %1").arg(defaultSaveDirInput.text)
+        return false
+    }
+
     onOpened: {
         delayInput.text = String(backend.autosaveDelaySeconds)
         scrollSpeedInput.text = root.formatSpeed(backend.scrollSpeed)
+        defaultSaveDirInput.text = backend.defaultSaveDirDisplay
+        saveDirError = ""
         delayInput.forceActiveFocus()
         delayInput.selectAll()
     }
@@ -68,6 +82,8 @@ Popup {
                 delayInput.text = String(backend.autosaveDelaySeconds)
             if (!scrollSpeedInput.activeFocus)
                 scrollSpeedInput.text = root.formatSpeed(backend.scrollSpeed)
+            if (!defaultSaveDirInput.activeFocus)
+                defaultSaveDirInput.text = backend.defaultSaveDirDisplay
         }
     }
 
@@ -79,8 +95,9 @@ Popup {
     }
 
     contentItem: Item {
-        implicitWidth: 440
-        implicitHeight: layout.implicitHeight
+        implicitWidth: 496
+        implicitHeight: Math.min(headerBar.implicitHeight + bodyContent.implicitHeight + 16 + footerBar.implicitHeight,
+                                 Overlay.overlay ? Math.max(260, Overlay.overlay.height - 16) : 730)
         LayoutMirroring.enabled: root.rightToLeft
         LayoutMirroring.childrenInherit: true
 
@@ -92,8 +109,10 @@ Popup {
 
             // Header strip.
             Rectangle {
+                id: headerBar
                 Layout.fillWidth: true
                 Layout.preferredHeight: 30
+                implicitHeight: 30
                 color: root.themeColors.fg
 
                 RowLayout {
@@ -122,10 +141,28 @@ Popup {
                 }
             }
 
-            ColumnLayout {
+            Item {
                 Layout.fillWidth: true
-                Layout.margins: 16
-                spacing: 12
+                Layout.fillHeight: true
+
+                Flickable {
+                    id: settingsFlick
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: settingsScrollBar.left
+                    anchors.rightMargin: 8
+                    clip: true
+                    contentWidth: width
+                    contentHeight: bodyContent.implicitHeight + 16
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    ColumnLayout {
+                        id: bodyContent
+                        x: 16
+                        y: 8
+                        width: parent.width - 20
+                        spacing: 4
 
                 // --- Autosave section ---
                 Text {
@@ -276,6 +313,123 @@ Popup {
                 Text {
                     Layout.fillWidth: true
                     text: qsTr("Saves automatically after you pause typing (files with a saved path only).")
+                    color: root.themeColors.fgDim
+                    font.family: root.fontFamily
+                    font.pixelSize: 10
+                    wrapMode: Text.Wrap
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    color: root.themeColors.border
+                }
+
+                // --- Storage section ---
+                Text {
+                    text: qsTr("STORAGE")
+                    color: root.themeColors.accent
+                    font.family: root.fontFamily
+                    font.pixelSize: 11
+                    font.bold: true
+                    font.letterSpacing: 1.2
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Default save folder")
+                    color: root.themeColors.fg
+                    font.family: root.fontFamily
+                    font.pixelSize: 11
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 28
+                        color: root.themeColors.screenBg
+                        border.color: root.saveDirError !== ""
+                                      ? root.themeColors.error
+                                      : (defaultSaveDirInput.activeFocus ? root.themeColors.borderBright : root.themeColors.border)
+                        border.width: 1
+
+                        TextInput {
+                            id: defaultSaveDirInput
+                            objectName: "defaultSaveDirInput"
+                            Accessible.role: Accessible.EditableText
+                            Accessible.name: qsTr("Default save folder")
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: root.themeColors.fgBright
+                            selectionColor: root.themeColors.selectionBg
+                            selectedTextColor: root.themeColors.fgBright
+                            font.family: root.fontFamily
+                            font.pixelSize: 11
+                            clip: true
+                            onTextChanged: {
+                                if (root.saveDirError !== "")
+                                    root.saveDirError = ""
+                            }
+                            onEditingFinished: root.applyDefaultSaveDirText()
+                            Keys.onReturnPressed: root.applyDefaultSaveDirText()
+                        }
+                    }
+
+                    PipButton {
+                        objectName: "browseSaveDirButton"
+                        text: qsTr("BROWSE")
+                        fgColor: root.themeColors.fgBright
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.borderBright
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: {
+                            root.saveDirError = ""
+                            backend.requestChooseSaveDir()
+                        }
+                    }
+
+                    PipButton {
+                        objectName: "resetSaveDirButton"
+                        text: qsTr("RESET")
+                        fgColor: root.themeColors.fgDim
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.accent
+                        activeFg: root.themeColors.accentFg
+                        borderColor: root.themeColors.border
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: {
+                            root.saveDirError = ""
+                            backend.resetDefaultSaveDir()
+                            defaultSaveDirInput.text = backend.defaultSaveDirDisplay
+                        }
+                    }
+                }
+
+                Text {
+                    id: defaultSaveDirErrorLabel
+                    objectName: "defaultSaveDirErrorLabel"
+                    visible: root.saveDirError !== ""
+                    Layout.fillWidth: true
+                    text: root.saveDirError
+                    color: root.themeColors.error
+                    font.family: root.fontFamily
+                    font.pixelSize: 10
+                    font.bold: true
+                    wrapMode: Text.Wrap
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Used for Save As, Open, and unsaved document assets (defaults to ~/PipMark3000).")
                     color: root.themeColors.fgDim
                     font.family: root.fontFamily
                     font.pixelSize: 10
@@ -603,34 +757,71 @@ Popup {
                         onClicked: backend.reducedMotion = !backend.reducedMotion
                     }
                 }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 1
-                    Layout.topMargin: 2
-                    color: root.themeColors.border
+                }
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.topMargin: 2
-
-                    Item { Layout.fillWidth: true }
-
-                    PipButton {
-                        text: qsTr("CLOSE")
-                        fgColor: root.themeColors.fgBright
-                        bgColor: root.themeColors.screenBg
-                        activeBg: root.themeColors.fg
-                        activeFg: root.themeColors.screenBg
-                        borderColor: root.themeColors.borderBright
-                        cornerRadius: root.cornerRadius
-                        fontFamily: root.fontFamily
-                        onClicked: {
-                            root.applyDelayText()
-                            root.applyScrollSpeedText()
-                            root.close()
+                ScrollBar {
+                    id: settingsScrollBar
+                    orientation: Qt.Vertical
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.right: parent.right
+                    anchors.rightMargin: 6
+                    anchors.topMargin: 8
+                    anchors.bottomMargin: 8
+                    width: 6
+                    visible: settingsFlick.contentHeight > settingsFlick.height + 1
+                    policy: ScrollBar.AlwaysOn
+                    size: settingsFlick.visibleArea.heightRatio
+                    position: settingsFlick.visibleArea.yPosition
+                    onPositionChanged: {
+                        if (pressed) {
+                            const maxScroll = Math.max(0, settingsFlick.contentHeight - settingsFlick.height)
+                            settingsFlick.contentY = Math.max(0, Math.min(maxScroll, position * settingsFlick.contentHeight))
                         }
+                    }
+                    contentItem: Rectangle {
+                        implicitWidth: 6
+                        color: root.themeColors.borderBright
+                        opacity: 0.72
+                    }
+                    background: Rectangle {
+                        color: root.themeColors.codeBg
+                        opacity: 0.45
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: root.themeColors.border
+            }
+
+            RowLayout {
+                id: footerBar
+                Layout.fillWidth: true
+                Layout.preferredHeight: 42
+                implicitHeight: 42
+                Layout.leftMargin: 16
+                Layout.rightMargin: 26
+
+                Item { Layout.fillWidth: true }
+
+                PipButton {
+                    text: qsTr("CLOSE")
+                    fgColor: root.themeColors.fgBright
+                    bgColor: root.themeColors.screenBg
+                    activeBg: root.themeColors.fg
+                    activeFg: root.themeColors.screenBg
+                    borderColor: root.themeColors.borderBright
+                    cornerRadius: root.cornerRadius
+                    fontFamily: root.fontFamily
+                    onClicked: {
+                        root.applyDelayText()
+                        root.applyScrollSpeedText()
+                        if (root.applyDefaultSaveDirText())
+                            root.close()
                     }
                 }
             }

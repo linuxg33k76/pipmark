@@ -14,10 +14,12 @@ public:
 
     virtual void openFile(const QString &folder = {}) = 0;
     virtual void saveFile(const QUrl &suggestedUrl) = 0;
+    virtual void openFolder(const QString &folder = {}) { Q_UNUSED(folder); }
 
 signals:
     void openSelected(const QUrl &url);
     void saveSelected(const QUrl &url);
+    void folderSelected(const QUrl &url);
     void cancelled(bool forSave);
     void failed(const QString &message, bool forSave);
 };

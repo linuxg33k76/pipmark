@@ -43,6 +43,8 @@ class Backend : public QObject {
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY settingsChanged)
     Q_PROPERTY(bool autosaveEnabled READ autosaveEnabled WRITE setAutosaveEnabled NOTIFY settingsChanged)
     Q_PROPERTY(int autosaveDelaySeconds READ autosaveDelaySeconds WRITE setAutosaveDelaySeconds NOTIFY settingsChanged)
+    Q_PROPERTY(QString defaultSaveDir READ defaultSaveDir WRITE setDefaultSaveDir NOTIFY settingsChanged)
+    Q_PROPERTY(QString defaultSaveDirDisplay READ defaultSaveDirDisplay NOTIFY settingsChanged)
     Q_PROPERTY(int previewWidth READ previewWidth WRITE setPreviewWidth NOTIFY settingsChanged)
     Q_PROPERTY(bool spellCheckEnabled READ spellCheckEnabled WRITE setSpellCheckEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool grammarCheckEnabled READ grammarCheckEnabled WRITE setGrammarCheckEnabled NOTIFY settingsChanged)
@@ -99,6 +101,8 @@ public:
     int fontSize() const { return m_fontSize; }
     bool autosaveEnabled() const { return m_autosaveEnabled; }
     int autosaveDelaySeconds() const { return m_autosaveDelaySeconds; }
+    QString defaultSaveDir() const { return m_defaultSaveDir; }
+    QString defaultSaveDirDisplay() const;
     int previewWidth() const { return m_previewWidth; }
     bool spellCheckEnabled() const { return m_spellCheckEnabled; }
     bool grammarCheckEnabled() const { return m_grammarCheckEnabled; }
@@ -135,6 +139,10 @@ public:
     void setFontSize(int size);
     void setAutosaveEnabled(bool enabled);
     void setAutosaveDelaySeconds(int seconds);
+    void setDefaultSaveDir(const QString &path);
+    Q_INVOKABLE QVariantMap validateAndSetDefaultSaveDir(const QString &path);
+    Q_INVOKABLE void requestChooseSaveDir();
+    Q_INVOKABLE void resetDefaultSaveDir();
     void setPreviewWidth(int width);
     void setSpellCheckEnabled(bool enabled);
     void setGrammarCheckEnabled(bool enabled);
@@ -201,6 +209,8 @@ public:
     static QString normalizeRawText(const QString &rawText);
     static QString defaultSampleDocument();
     static QString defaultNewFileName(const QDateTime &timestamp = QDateTime::currentDateTime());
+    static QString defaultSaveDirectoryPath();
+    static QString expandDirectoryPath(const QString &rawPath);
     static PipPalette paletteForId(const QString &id, const Theme *theme);
 
 signals:
@@ -270,6 +280,7 @@ private:
     int m_fontSize = 14;
     bool m_autosaveEnabled = true;
     int m_autosaveDelaySeconds = 5;
+    QString m_defaultSaveDir;
     bool m_autosavePaused = false;
     int m_previewWidth = 520;
     bool m_spellCheckEnabled = true;
