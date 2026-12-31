@@ -6,6 +6,13 @@
 #include <QImageReader>
 #include <QRegularExpression>
 #include <QStringList>
+#include <QTextBlock>
+#include <QTextCharFormat>
+#include <QTextDocument>
+#include <QTextFrame>
+#include <QTextImageFormat>
+#include <QTextList>
+#include <QTextTable>
 #include <QUrl>
 
 namespace {
@@ -407,11 +414,25 @@ QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, i
     static const QRegularExpression olRe(QStringLiteral("^(\\s*)(\\d+)\\.\\s+(.*)$"));
 
     int i = 0;
+    bool hasRenderedBlock = false;
+    int pendingBlankLines = 0;
+
+    // Preserve extra blank lines beyond the standard single blank-line paragraph
+    // separator (mirrors VaultLog's spacer paragraph convention).
+    auto emitExtraBlankLines = [&]() {
+        const int extra = qMax(0, pendingBlankLines - 1);
+        pendingBlankLines = 0;
+        for (int b = 0; b < extra; ++b)
+            html += QStringLiteral("<p style=\"margin-top:0px; margin-bottom:0px;\">&nbsp;</p>");
+    };
+
     while (i < lines.size()) {
         const QString &line = lines[i];
         const QString trimmed = line.trimmed();
 
         if (trimmed.isEmpty()) {
+            if (hasRenderedBlock)
+                ++pendingBlankLines;
             ++i;
             continue;
         }
@@ -421,6 +442,8 @@ QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, i
             ++i;
             continue;
         }
+
+        emitExtraBlankLines();
 
         // Fenced code block.
         if (const auto fm = fenceRe.match(line); fm.hasMatch()) {
@@ -448,12 +471,14 @@ QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, i
                         .arg(hex(p.fgBright))
                         .arg(qMax(11, fontSize - 1))
                         .arg(body);
+            hasRenderedBlock = true;
             continue;
         }
 
-        // Heading (# .. ######).
+        // Heading (# .. ######). Uses semantic <h1>..<h6> tags so QTextDocument
+        // preserves exact headingLevel() for editable-preview round-tripping.
         if (const auto hm = headingRe.match(trimmed); hm.hasMatch()) {
-            const int level = hm.captured(1).size();
+            const int level = qBound(1, static_cast<int>(hm.captured(1).size()), 6);
             const QString content = renderInline(hm.captured(2).trimmed(), p, footnotes, baseDir, maxImageWidth, fontSize);
             const int scale = level == 1 ? fontSize + 10
                             : level == 2 ? fontSize + 6
@@ -463,17 +488,22 @@ QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, i
             const QString color = level <= 2 ? hex(p.fgBright) : (level == 3 ? hex(p.fg) : hex(p.accent));
             if (level == 1) {
                 html += QStringLiteral("<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin-top:10px; margin-bottom:8px;\">"
-                                       "<tr><td style=\"color:%1; font-size:%2px; font-weight:bold; padding-bottom:4px; border-bottom:2px solid %3;\">%4</td></tr></table>")
+                                       "<tr><td style=\"padding-bottom:4px; border-bottom:2px solid %3;\">"
+                                       "<h1 style=\"margin:0; color:%1; font-size:%2px; font-weight:bold;\">%4</h1>"
+                                       "</td></tr></table>")
                             .arg(color).arg(scale).arg(hex(p.borderBright), content);
             } else if (level == 2) {
                 html += QStringLiteral("<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin-top:10px; margin-bottom:6px;\">"
-                                       "<tr><td style=\"color:%1; font-size:%2px; font-weight:bold; padding-bottom:3px; border-bottom:1px solid %3;\">&gt; %4</td></tr></table>")
+                                       "<tr><td style=\"padding-bottom:3px; border-bottom:1px solid %3;\">"
+                                       "<h2 style=\"margin:0; color:%1; font-size:%2px; font-weight:bold;\">&gt; %4</h2>"
+                                       "</td></tr></table>")
                             .arg(color).arg(scale).arg(hex(p.border), content);
             } else {
                 const QString prefix = QString(level - 2, QChar('>'));
-                html += QStringLiteral("<p style=\"margin-top:8px; margin-bottom:4px; color:%1; font-size:%2px; font-weight:bold;\">%3 %4</p>")
-                            .arg(color).arg(scale).arg(esc(prefix), content);
+                html += QStringLiteral("<h%1 style=\"margin-top:8px; margin-bottom:4px; color:%2; font-size:%3px; font-weight:bold;\">%4 %5</h%1>")
+                            .arg(level).arg(color).arg(scale).arg(esc(prefix), content);
             }
+            hasRenderedBlock = true;
             ++i;
             continue;
         }
@@ -483,6 +513,7 @@ QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, i
             html += QStringLiteral("<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin-top:10px; margin-bottom:10px;\">"
                                    "<tr><td style=\"border-top:1px solid %1; font-size:2px;\">&nbsp;</td></tr></table>")
                         .arg(hex(p.borderBright));
+            hasRenderedBlock = true;
             ++i;
             continue;
         }
@@ -516,10 +547,12 @@ QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, i
                 ++i;
             }
             html += QStringLiteral("</table>");
+            hasRenderedBlock = true;
             continue;
         }
 
-        // Blockquote.
+        // Blockquote (2-column narrow accent-bar table mirrors VaultLog so
+        // documentToMarkdown identifies it unambiguously).
         if (trimmed.startsWith('>')) {
             QStringList quoteLines;
             while (i < lines.size() && lines[i].trimmed().startsWith('>')) {
@@ -539,9 +572,11 @@ QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, i
                     inner += renderInline(quoteLines[q], p, footnotes, baseDir, maxImageWidth, fontSize);
                 }
             }
-            html += QStringLiteral("<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin-top:6px; margin-bottom:8px; background-color:%1; border-left:3px solid %2;\">"
-                                   "<tr><td style=\"padding:6px 12px; color:%3; font-style:italic;\">%4</td></tr></table>")
-                        .arg(hex(p.surfaceBg), hex(p.fgBright), hex(p.fg), inner);
+            html += QStringLiteral("<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin-top:6px; margin-bottom:8px;\">"
+                                   "<tr><td width=\"3\" bgcolor=\"%1\"></td>"
+                                   "<td bgcolor=\"%2\" style=\"padding:6px 12px; color:%3; font-style:italic;\">%4</td></tr></table>")
+                        .arg(hex(p.fgBright), hex(p.surfaceBg), hex(p.fg), inner);
+            hasRenderedBlock = true;
             continue;
         }
 
@@ -578,6 +613,7 @@ QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, i
                 break;
             }
             html += QStringLiteral("</table>");
+            hasRenderedBlock = true;
             continue;
         }
 
@@ -596,6 +632,7 @@ QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, i
                 ++i;
             }
             html += QStringLiteral("</table>");
+            hasRenderedBlock = true;
             continue;
         }
 
@@ -617,7 +654,12 @@ QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, i
         }
         html += QStringLiteral("<p style=\"margin-top:4px; margin-bottom:8px; line-height:132%; color:%1;\">%2</p>")
                     .arg(hex(p.fg), joined);
+        hasRenderedBlock = true;
     }
+
+    // Preserve any extra trailing blank lines (a single trailing newline produces
+    // pendingBlankLines == 1, which emits zero extra spacer paragraphs).
+    emitExtraBlankLines();
 
     // Footnote section at the bottom if any definitions exist.
     if (!footnoteOrder.isEmpty()) {
@@ -634,4 +676,495 @@ QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, i
 
     html += QStringLiteral("</body></html>");
     return html;
+}
+
+namespace {
+
+QString relativizeAssetUrl(const QString &rawUrl, const QString &baseDir) {
+    QString url = rawUrl.trimmed();
+    if (url.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive) && !baseDir.isEmpty()) {
+        const QString local = QDir::cleanPath(QUrl(url).toLocalFile());
+        const QDir dir(baseDir);
+        const QString rel = QDir::fromNativeSeparators(dir.relativeFilePath(local));
+        if (rel.startsWith(QStringLiteral("Assets/")) || (!rel.startsWith(QStringLiteral("..")) && !QDir::isAbsolutePath(rel)))
+            return rel;
+    }
+    if (url.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive))
+        return QUrl(url).toLocalFile();
+    return url;
+}
+
+QString formatImageMarkdown(const QString &alt, const QString &rawSrc, const QString &baseDir) {
+    QString src = relativizeAssetUrl(rawSrc, baseDir);
+    if (src.contains(' '))
+        src = QStringLiteral("<") + src + QStringLiteral(">");
+    return QStringLiteral("![%1](%2)").arg(alt, src);
+}
+
+QString cellPlainText(const QTextTableCell &cell) {
+    QStringList lines;
+    for (auto it = cell.begin(); !it.atEnd(); ++it) {
+        const QTextBlock b = it.currentBlock();
+        if (!b.isValid())
+            continue;
+        QString t = b.text();
+        t.replace(QChar::Nbsp, QChar(' '));
+        t.replace(QChar::LineSeparator, QChar('\n'));
+        lines.append(t);
+    }
+    return lines.join(QChar('\n'));
+}
+
+bool cellHasImage(const QTextTableCell &cell, QString *outAlt, QString *outSrc) {
+    for (auto it = cell.begin(); !it.atEnd(); ++it) {
+        const QTextBlock b = it.currentBlock();
+        if (!b.isValid())
+            continue;
+        for (auto fit = b.begin(); !fit.atEnd(); ++fit) {
+            const QTextFragment frag = fit.fragment();
+            if (!frag.isValid())
+                continue;
+            const QTextCharFormat cf = frag.charFormat();
+            if (cf.isImageFormat()) {
+                const QTextImageFormat img = cf.toImageFormat();
+                if (outSrc)
+                    *outSrc = img.name();
+                if (outAlt) {
+                    QString alt = img.property(QTextFormat::ImageAltText).toString();
+                    if (alt.isEmpty())
+                        alt = img.property(QTextFormat::ImageTitle).toString();
+                    *outAlt = alt;
+                }
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool isHighlightFormat(const QTextCharFormat &cf, const PipPalette &p) {
+    if (cf.background().style() == Qt::NoBrush)
+        return false;
+    const QColor bg = cf.background().color();
+    if (!bg.isValid() || bg.alpha() == 0)
+        return false;
+    if (p.fg.isValid())
+        return bg.rgb() == p.fg.rgb();
+    return cf.fontWeight() >= QFont::Bold && cf.background().color() != cf.foreground().color();
+}
+
+bool isInlineCodeFormat(const QTextCharFormat &cf, const PipPalette &p) {
+    if (isHighlightFormat(cf, p))
+        return false;
+    if (cf.fontFixedPitch())
+        return true;
+    if (cf.background().style() == Qt::NoBrush)
+        return false;
+    const QColor bg = cf.background().color();
+    if (!bg.isValid() || bg.alpha() == 0)
+        return false;
+    if (p.codeBg.isValid())
+        return bg.rgb() == p.codeBg.rgb();
+    return cf.fontWeight() < QFont::Bold;
+}
+
+QString serializeBlockInline(const QTextBlock &block,
+                             const QString &baseDir,
+                             const PipPalette &palette,
+                             bool forcePlain = false,
+                             bool stripOuterStrike = false,
+                             bool stripOuterItalic = false) {
+    QString out;
+    for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+        const QTextFragment frag = it.fragment();
+        if (!frag.isValid())
+            continue;
+        const QTextCharFormat cf = frag.charFormat();
+
+        if (cf.isImageFormat()) {
+            const QTextImageFormat img = cf.toImageFormat();
+            QString alt = img.property(QTextFormat::ImageAltText).toString();
+            if (alt.isEmpty())
+                alt = img.property(QTextFormat::ImageTitle).toString();
+            out += formatImageMarkdown(alt, img.name(), baseDir);
+            continue;
+        }
+
+        QString text = frag.text();
+        text.replace(QChar::ObjectReplacementCharacter, QString());
+        text.replace(QChar::Nbsp, QChar(' '));
+        text.replace(QChar::LineSeparator, QChar('\n'));
+        if (text.isEmpty())
+            continue;
+
+        if (forcePlain) {
+            out += text;
+            continue;
+        }
+
+        // Footnote reference superscript: [id] -> [^id]
+        if (cf.verticalAlignment() == QTextCharFormat::AlignSuperScript) {
+            static const QRegularExpression fnRefRe(QStringLiteral("^\\[([A-Za-z0-9_-]+)\\]$"));
+            const auto fnm = fnRefRe.match(text.trimmed());
+            if (fnm.hasMatch()) {
+                out += QStringLiteral("[^%1]").arg(fnm.captured(1));
+                continue;
+            }
+        }
+
+        if (isHighlightFormat(cf, palette)) {
+            QString inner = text;
+            if (inner.startsWith(' ') && inner.endsWith(' ') && inner.size() >= 2)
+                inner = inner.mid(1, inner.size() - 2);
+            if (!inner.isEmpty())
+                out += QStringLiteral("==") + inner + QStringLiteral("==");
+            continue;
+        }
+
+        if (isInlineCodeFormat(cf, palette)) {
+            QString inner = text;
+            if (inner.startsWith(' ') && inner.endsWith(' ') && inner.size() >= 2)
+                inner = inner.mid(1, inner.size() - 2);
+            if (!inner.isEmpty())
+                out += QChar('`') + inner + QChar('`');
+            continue;
+        }
+
+        const bool isLink = cf.isAnchor() && !cf.anchorHref().isEmpty();
+        if (isLink) {
+            const QString href = relativizeAssetUrl(cf.anchorHref(), baseDir);
+            out += QStringLiteral("[%1](%2)").arg(text, href);
+            continue;
+        }
+
+        // Preserve leading/trailing spaces outside Markdown emphasis delimiters.
+        int lead = 0;
+        while (lead < text.size() && text[lead] == ' ')
+            ++lead;
+        int trail = 0;
+        while (trail < text.size() - lead && text[text.size() - 1 - trail] == ' ')
+            ++trail;
+        const QString leadWs = text.left(lead);
+        const QString trailWs = text.right(trail);
+        const QString core = text.mid(lead, text.size() - lead - trail);
+
+        if (core.isEmpty() || core == QStringLiteral("\n")) {
+            out += text;
+            continue;
+        }
+
+        const bool isBold = cf.fontWeight() >= QFont::Bold;
+        const bool isItalic = cf.fontItalic() && !stripOuterItalic;
+        const bool isUnderline = cf.fontUnderline() && !isLink;
+        const bool isStrike = cf.fontStrikeOut() && !stripOuterStrike;
+
+        QString wrapped = core;
+        if (isUnderline)
+            wrapped = QStringLiteral("<u>") + wrapped + QStringLiteral("</u>");
+        if (isStrike)
+            wrapped = QStringLiteral("~~") + wrapped + QStringLiteral("~~");
+        if (isItalic)
+            wrapped = QStringLiteral("*") + wrapped + QStringLiteral("*");
+        if (isBold)
+            wrapped = QStringLiteral("**") + wrapped + QStringLiteral("**");
+
+        out += leadWs + wrapped + trailWs;
+    }
+    return out;
+}
+
+QString serializeCellInline(const QTextTableCell &cell,
+                            const QString &baseDir,
+                            const PipPalette &palette,
+                            bool forcePlain = false,
+                            bool stripOuterStrike = false,
+                            bool stripOuterItalic = false) {
+    QStringList parts;
+    for (auto it = cell.begin(); !it.atEnd(); ++it) {
+        const QTextBlock b = it.currentBlock();
+        if (!b.isValid())
+            continue;
+        parts.append(serializeBlockInline(b, baseDir, palette, forcePlain, stripOuterStrike, stripOuterItalic));
+    }
+    return parts.join(QChar('\n'));
+}
+
+QString serializeTableFrame(QTextTable *table, const QString &baseDir, const PipPalette &palette) {
+    if (!table || table->rows() == 0 || table->columns() == 0)
+        return {};
+
+    static const QRegularExpression langHeaderRe(QStringLiteral("^\\[\\s*([A-Za-z0-9_+.#-]+)\\s*\\]$"));
+    static const QRegularExpression orderedMarkerRe(QStringLiteral("^(\\d+)\\.\\s*$"));
+    static const QRegularExpression fnLineRe(QStringLiteral("^\\[\\^([A-Za-z0-9_-]+)\\]:"));
+
+    // 1) 1-column tables: H1/H2, HR, Image Card, Fenced Code Block, Footnotes.
+    if (table->columns() == 1) {
+        // Image card table (row 0 has <img>, row 1 starts with "[IMG] ").
+        if (table->rows() == 2) {
+            QString alt, src;
+            if (cellHasImage(table->cellAt(0, 0), &alt, &src)) {
+                return formatImageMarkdown(alt, src, baseDir);
+            }
+            const QString row0 = cellPlainText(table->cellAt(0, 0)).trimmed();
+            const auto lm = langHeaderRe.match(row0);
+            if (lm.hasMatch()) {
+                const QString lang = lm.captured(1).toLower();
+                const QString code = cellPlainText(table->cellAt(1, 0));
+                return QStringLiteral("```%1\n%2\n```").arg(lang, code);
+            }
+        }
+
+        // Footnote table: rows starting with [^id]: (must check before 1x1 code-block fallback).
+        const QString firstRow = cellPlainText(table->cellAt(0, 0)).trimmed();
+        if (fnLineRe.match(firstRow).hasMatch()) {
+            static const QRegularExpression boldFnLabelRe(QStringLiteral("^\\*\\*(\\[\\^[A-Za-z0-9_-]+\\]:)\\*\\*"));
+            QStringList fnLines;
+            for (int r = 0; r < table->rows(); ++r) {
+                QString line = serializeCellInline(table->cellAt(r, 0), baseDir, palette).trimmed();
+                line.replace(boldFnLabelRe, QStringLiteral("\\1"));
+                if (!line.isEmpty())
+                    fnLines.append(line);
+            }
+            return fnLines.join(QChar('\n'));
+        }
+
+        if (table->rows() == 1) {
+            const QTextTableCell cell = table->cellAt(0, 0);
+            const QString plain = cellPlainText(cell).trimmed();
+            const QTextTableCellFormat cellFmt = cell.format().toTableCellFormat();
+
+            // Check if cell contains a semantic <h1>..<h6> block (PipMark H1/H2).
+            for (auto cit = cell.begin(); !cit.atEnd(); ++cit) {
+                const QTextBlock b = cit.currentBlock();
+                if (!b.isValid())
+                    continue;
+                const int hLevel = b.blockFormat().headingLevel();
+                if (hLevel > 0) {
+                    QString headingText = serializeBlockInline(b, baseDir, palette, true).trimmed();
+                    if (hLevel == 2) {
+                        static const QRegularExpression h2Prefix(QStringLiteral("^>\\s*"));
+                        headingText.remove(h2Prefix);
+                    }
+                    return QString(qBound(1, hLevel, 6), QChar('#')) + QChar(' ') + headingText;
+                }
+            }
+
+            // Horizontal rule table: empty/nbsp with top border.
+            if (plain.isEmpty() && cellFmt.topBorder() > 0.0)
+                return QStringLiteral("---");
+
+            // Fallback: 1x1 table with an image.
+            QString alt, src;
+            if (cellHasImage(cell, &alt, &src))
+                return formatImageMarkdown(alt, src, baseDir);
+
+            // Fenced code block without language label.
+            return QStringLiteral("```\n%1\n```").arg(cellPlainText(cell));
+        }
+    }
+
+    // 2) 2-column tables: Blockquote OR Task/Bullet/Ordered List OR 2-col Data Table.
+    if (table->columns() == 2) {
+        // Blockquote table: col 0 is an empty narrow accent bar.
+        bool col0AllEmpty = true;
+        for (int r = 0; r < table->rows(); ++r) {
+            if (!cellPlainText(table->cellAt(r, 0)).trimmed().isEmpty()) {
+                col0AllEmpty = false;
+                break;
+            }
+        }
+        if (col0AllEmpty && table->rows() == 1) {
+            const QString inner = serializeCellInline(table->cellAt(0, 1), baseDir, palette, false, false, true);
+            QStringList quoteLines;
+            for (const QString &part : inner.split(QChar('\n')))
+                quoteLines.append(part.isEmpty() ? QStringLiteral(">") : (QStringLiteral("> ") + part));
+            return quoteLines.join(QChar('\n'));
+        }
+
+        // List table: every row's col 0 is a PipMark list marker ([X], [ ], ■, or N.).
+        bool allListMarkers = true;
+        for (int r = 0; r < table->rows(); ++r) {
+            const QString m = cellPlainText(table->cellAt(r, 0)).trimmed();
+            const bool isTask = (m == QStringLiteral("[X]") || m == QStringLiteral("[ ]"));
+            const bool isBullet = (m == QString(QChar(0x25A0)) || m == QString(QChar(0x2022)));
+            const bool isNum = orderedMarkerRe.match(m).hasMatch();
+            if (!isTask && !isBullet && !isNum) {
+                allListMarkers = false;
+                break;
+            }
+        }
+        if (allListMarkers) {
+            QStringList listLines;
+            for (int r = 0; r < table->rows(); ++r) {
+                const QString marker = cellPlainText(table->cellAt(r, 0)).trimmed();
+                const QTextTableCell textCell = table->cellAt(r, 1);
+                if (marker == QStringLiteral("[X]")) {
+                    const QString item = serializeCellInline(textCell, baseDir, palette, false, true, false).trimmed();
+                    listLines.append(QStringLiteral("- [x] ") + item);
+                } else if (marker == QStringLiteral("[ ]")) {
+                    const QString item = serializeCellInline(textCell, baseDir, palette).trimmed();
+                    listLines.append(QStringLiteral("- [ ] ") + item);
+                } else if (orderedMarkerRe.match(marker).hasMatch()) {
+                    const QString num = orderedMarkerRe.match(marker).captured(1);
+                    const QString item = serializeCellInline(textCell, baseDir, palette).trimmed();
+                    listLines.append(QStringLiteral("%1. %2").arg(num, item));
+                } else {
+                    const QString item = serializeCellInline(textCell, baseDir, palette).trimmed();
+                    listLines.append(QStringLiteral("- ") + item);
+                }
+            }
+            return listLines.join(QChar('\n'));
+        }
+    }
+
+    // 3) General Markdown data table (>= 2 cols, >= 1 row).
+    QStringList rows;
+    QStringList headerCells;
+    QStringList sepCells;
+    for (int c = 0; c < table->columns(); ++c) {
+        const QTextTableCell hCell = table->cellAt(0, c);
+        // Header cells carry bold styling from <th>; strip implicit bold wrapper.
+        headerCells.append(serializeCellInline(hCell, baseDir, palette, true).trimmed());
+        Qt::Alignment align = Qt::AlignLeft;
+        auto cit = hCell.begin();
+        if (!cit.atEnd() && cit.currentBlock().isValid())
+            align = cit.currentBlock().blockFormat().alignment();
+        if (align & Qt::AlignHCenter)
+            sepCells.append(QStringLiteral(":---:"));
+        else if (align & Qt::AlignRight)
+            sepCells.append(QStringLiteral("---:"));
+        else
+            sepCells.append(QStringLiteral(":---"));
+    }
+    rows.append(QStringLiteral("| ") + headerCells.join(QStringLiteral(" | ")) + QStringLiteral(" |"));
+    rows.append(QStringLiteral("| ") + sepCells.join(QStringLiteral(" | ")) + QStringLiteral(" |"));
+    for (int r = 1; r < table->rows(); ++r) {
+        QStringList cells;
+        for (int c = 0; c < table->columns(); ++c)
+            cells.append(serializeCellInline(table->cellAt(r, c), baseDir, palette).trimmed());
+        rows.append(QStringLiteral("| ") + cells.join(QStringLiteral(" | ")) + QStringLiteral(" |"));
+    }
+    return rows.join(QChar('\n'));
+}
+
+QString serializeFrameChildren(const QTextFrame *frame, const QString &baseDir, const PipPalette &palette) {
+    QString result;
+    int pendingSpacers = 0;
+    bool prevWasListItem = false;
+    bool prevWasFrame = false;
+
+    auto appendSection = [&](const QString &section, bool mergeIntoList = false) {
+        if (mergeIntoList && !result.isEmpty()) {
+            result += QChar('\n') + section;
+        } else if (result.isEmpty()) {
+            result = section;
+        } else {
+            result += QString(2 + pendingSpacers, QChar('\n')) + section;
+        }
+        pendingSpacers = 0;
+    };
+
+    for (QTextFrame::iterator it = frame->begin(); !it.atEnd(); ++it) {
+        if (QTextFrame *childFrame = it.currentFrame()) {
+            prevWasListItem = false;
+            prevWasFrame = true;
+            if (auto *table = qobject_cast<QTextTable *>(childFrame)) {
+                const QString md = serializeTableFrame(table, baseDir, palette);
+                if (!md.isEmpty())
+                    appendSection(md);
+            } else {
+                const QString nested = serializeFrameChildren(childFrame, baseDir, palette);
+                if (!nested.isEmpty())
+                    appendSection(nested);
+            }
+            continue;
+        }
+
+        const QTextBlock block = it.currentBlock();
+        if (!block.isValid())
+            continue;
+
+        const QTextBlockFormat bf = block.blockFormat();
+        if (bf.hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth)) {
+            prevWasListItem = false;
+            prevWasFrame = false;
+            appendSection(QStringLiteral("---"));
+            continue;
+        }
+
+        const int headingLevel = bf.headingLevel();
+        if (headingLevel > 0) {
+            prevWasListItem = false;
+            prevWasFrame = false;
+            QString text = serializeBlockInline(block, baseDir, palette, true).trimmed();
+            if (headingLevel >= 2) {
+                static const QRegularExpression prefixRe(QStringLiteral("^>+\\s*"));
+                text.remove(prefixRe);
+            }
+            if (!text.isEmpty())
+                appendSection(QString(qBound(1, headingLevel, 6), QChar('#')) + QChar(' ') + text);
+            continue;
+        }
+
+        if (QTextList *list = block.textList()) {
+            const QTextListFormat::Style style = list->format().style();
+            const bool isOrdered = (style == QTextListFormat::ListDecimal
+                                    || style == QTextListFormat::ListLowerAlpha
+                                    || style == QTextListFormat::ListUpperAlpha
+                                    || style == QTextListFormat::ListLowerRoman
+                                    || style == QTextListFormat::ListUpperRoman);
+            QString line;
+            if (isOrdered)
+                line = QStringLiteral("%1. %2").arg(list->itemNumber(block) + 1).arg(serializeBlockInline(block, baseDir, palette));
+            else
+                line = QStringLiteral("- ") + serializeBlockInline(block, baseDir, palette);
+            appendSection(line, prevWasListItem);
+            prevWasListItem = true;
+            prevWasFrame = false;
+            continue;
+        }
+
+        prevWasListItem = false;
+        const QString plain = block.text();
+        const bool onlyNbsp = !plain.isEmpty() && QString(plain).remove(QChar::Nbsp).trimmed().isEmpty();
+        if (onlyNbsp) {
+            // Intentional blank-line spacer emitted by render() using &nbsp;.
+            if (!result.isEmpty())
+                ++pendingSpacers;
+            prevWasFrame = false;
+            continue;
+        }
+        if (plain.isEmpty()) {
+            // Qt's QTextDocument inserts empty separator blocks directly next to
+            // QTextTable frames when parsing HTML; ignore those artifacts while
+            // still preserving empty blocks typed by the user between paragraphs.
+            auto nextIt = it;
+            ++nextIt;
+            const bool nextIsFrame = !nextIt.atEnd() && nextIt.currentFrame() != nullptr;
+            if (!result.isEmpty() && !prevWasFrame && !nextIsFrame)
+                ++pendingSpacers;
+            prevWasFrame = false;
+            continue;
+        }
+
+        prevWasFrame = false;
+        const QString inlineMd = serializeBlockInline(block, baseDir, palette);
+        if (!inlineMd.trimmed().isEmpty())
+            appendSection(inlineMd);
+    }
+
+    // Preserve extra trailing blank lines typed in the editable preview.
+    if (pendingSpacers > 0 && !result.isEmpty())
+        result += QString(pendingSpacers, QChar('\n'));
+
+    return result;
+}
+
+} // namespace
+
+QString MarkdownRenderer::documentToMarkdown(const QTextDocument *doc, const QString &baseDir,
+                                             const PipPalette &palette) {
+    if (!doc)
+        return {};
+    return serializeFrameChildren(doc->rootFrame(), baseDir, palette);
 }

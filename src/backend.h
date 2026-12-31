@@ -153,6 +153,23 @@ public:
     // Invoked by QML to keep the backend text synchronized with raw TextEdit text
     // without losing non-breaking spaces or mangling line separators.
     Q_INVOKABLE void updateTextFromEditor(const QString &rawText);
+    // Syncs edits made directly in the RichText Preview pane back to Markdown
+    // without resetting the Preview document or cursor position.
+    Q_INVOKABLE bool updateTextFromPreviewDocument(QObject *quickTextDocument);
+    // Applies a MarkdownIconMenu formatting action directly inside the Preview
+    // RichText document and syncs the resulting Markdown back to the editor.
+    Q_INVOKABLE bool applyRichTextFormat(QObject *quickTextDocument, int selStart, int selEnd,
+                                         const QString &action);
+    // Clipboard image & drag-and-drop image helpers shared by both Edit and Preview views.
+    Q_INVOKABLE bool isImageFileUrl(const QString &pathOrUrl) const;
+    Q_INVOKABLE QVariantMap pasteImageFromClipboardForEditor();
+    Q_INVOKABLE bool pasteIntoRichDocument(QObject *quickTextDocument, int cursorPosition,
+                                           int maxImageWidth = 520);
+    Q_INVOKABLE QVariantMap importImagePathForEditor(const QString &pathOrUrl);
+    Q_INVOKABLE bool attachImageIntoRichDocument(QObject *quickTextDocument, const QString &pathOrUrl,
+                                                 int cursorPosition, int maxImageWidth = 520);
+    Q_INVOKABLE QString assetsDirectory() const;
+    void setAssetsDirectoryOverride(const QString &dirPath) { m_assetsOverrideDir = dirPath; }
     Q_INVOKABLE void attachHighlighter(QObject *quickTextDocument);
     Q_INVOKABLE void cyclePalette();
     Q_INVOKABLE void zoomIn();
@@ -189,6 +206,7 @@ public:
 signals:
     void textChanged();
     void documentReplaced();
+    void documentEditedFromPreview();
     void renderedHtmlChanged();
     void fileChanged();
     void modifiedChanged();
@@ -211,6 +229,9 @@ private:
     void refreshPalette();
     void recomputeStats();
     void recomputePreview();
+    QVariantMap saveImageToAssets(const QImage &image, const QString &hint,
+                                  const QString &preferredExt = {});
+    QVariantMap importLocalImageFile(const QString &pathOrUrl);
     void setStatus(const QString &message, bool isError = false);
     void saveSettings();
     void loadSettings();
@@ -227,6 +248,7 @@ private:
     QString m_savedText;
     QString m_filePath;
     QString m_defaultFileName;
+    QString m_assetsOverrideDir;
     bool m_lastModified = false;
     QString m_renderedHtml;
     int m_wordCount = 0;

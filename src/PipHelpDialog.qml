@@ -40,6 +40,7 @@ Popup {
         { key: "Ctrl+Shift+X", desc: qsTr("Strikethrough selection") },
         { key: "Ctrl+`",       desc: qsTr("Inline code selection") },
         { key: "Ctrl+K",       desc: qsTr("Insert Markdown link") },
+        { key: "Ctrl+V / Super+V", desc: qsTr("Paste or drop image into Assets") },
         { key: "Ctrl+Z / Shift+Z", desc: qsTr("Undo / Redo edit") },
         { key: "Ctrl+Shift+P", desc: qsTr("Cycle phosphor palette") },
         { key: "Ctrl+Shift+L", desc: qsTr("Toggle CRT scanlines") },

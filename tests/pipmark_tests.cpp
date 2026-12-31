@@ -1,11 +1,14 @@
+#include <QClipboard>
 #include <QDir>
 #include <QFile>
 #include <cmath>
+#include <QGuiApplication>
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QMimeData>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -13,6 +16,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QTextDocument>
 #include <QWheelEvent>
 #include <QtTest>
 
@@ -1125,6 +1129,194 @@ private slots:
         QTRY_VERIFY(previewText->width() < 1000.0);
         QTRY_VERIFY(previewText->x() > 0.0);
 
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void blankLinesPreserveAndRoundTripThroughPreviewDocument() {
+        QTemporaryDir dir;
+        const QString imgPath = dir.filePath("Assets/pic.png");
+        QVERIFY(QDir(dir.path()).mkpath("Assets"));
+        QImage img(48, 32, QImage::Format_RGB32);
+        img.fill(Qt::green);
+        QVERIFY(img.save(imgPath, "PNG"));
+
+        const PipPalette p = Backend::paletteForId("green", nullptr);
+        const QString spacer = QStringLiteral("<p style=\"margin-top:0px; margin-bottom:0px;\">&nbsp;</p>");
+
+        // Standard single blank line between paragraphs produces zero spacer paragraphs.
+        const QString singleBlank = QStringLiteral("First\n\nSecond\n");
+        const QString singleHtml = MarkdownRenderer::render(singleBlank, p, 14, dir.path());
+        QCOMPARE(singleHtml.count(spacer), 0);
+
+        // Two consecutive blank lines -> 1 spacer; three blank lines -> 2 spacers.
+        const QString multiBlank = QStringLiteral("First\n\n\nSecond\n\n\n\nThird\n");
+        const QString multiHtml = MarkdownRenderer::render(multiBlank, p, 14, dir.path());
+        QCOMPARE(multiHtml.count(spacer), 3);
+
+        // Full round-trip of PipMark elements + extra blank lines through QTextDocument.
+        const QString richMd = QStringLiteral(
+            "# Main Title\n\n"
+            "## Sub Section\n\n"
+            "Paragraph with **bold**, *italic*, ~~strike~~, ==mark==, `code`, "
+            "[link](https://example.com), and ref[^1].\n\n\n"
+            "> Quoted text\n\n"
+            "- [x] Done\n"
+            "- [ ] Todo\n\n"
+            "- Bullet A\n"
+            "- Bullet B\n\n"
+            "1. One\n"
+            "2. Two\n\n"
+            "```sh\n"
+            "echo hi\n"
+            "```\n\n"
+            "| A | B | C |\n"
+            "| :--- | :---: | ---: |\n"
+            "| x | y | z |\n\n"
+            "---\n\n"
+            "![Pic](Assets/pic.png)\n\n"
+            "[^1]: Footnote detail");
+        const QString html = MarkdownRenderer::render(richMd, p, 14, dir.path(), 400);
+        QTextDocument doc;
+        doc.setHtml(html);
+        const QString roundTripped = MarkdownRenderer::documentToMarkdown(&doc, dir.path(), p);
+
+        QVERIFY2(roundTripped.contains("# Main Title\n\n## Sub Section"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("**bold**"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("*italic*"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("~~strike~~"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("==mark=="), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("`code`"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("[link](https://example.com)"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("[^1]"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("ref[^1].\n\n\n> Quoted text"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("- [x] Done"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("- [ ] Todo\n\n- Bullet A"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("1. One"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("```sh\necho hi\n```"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("| A | B | C |"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("---\n\n![Pic](Assets/pic.png)"), qPrintable(roundTripped));
+        QVERIFY2(roundTripped.contains("[^1]: Footnote detail"), qPrintable(roundTripped));
+        QVERIFY2(!roundTripped.contains("```\n[^1]:"), qPrintable(roundTripped));
+    }
+
+    void imagePasteAndDropSaveToAssetsOnBothViews() {
+        QTemporaryDir dir;
+        const QString docPath = dir.filePath("note.md");
+        QVERIFY(write(docPath, "Hello\n"));
+
+        Backend backend(nullptr, nullptr, false);
+        QVERIFY(backend.openPath(docPath));
+        QCOMPARE(backend.assetsDirectory(), dir.filePath("Assets"));
+
+        // Import a dropped JPEG file into Assets/.
+        const QString srcJpg = dir.filePath("drop-source.jpg");
+        QImage photo(120, 80, QImage::Format_RGB32);
+        photo.fill(Qt::red);
+        QVERIFY(photo.save(srcJpg, "JPG"));
+
+        QVERIFY(backend.isImageFileUrl(QUrl::fromLocalFile(srcJpg).toString()));
+        const QVariantMap imported = backend.importImagePathForEditor(QUrl::fromLocalFile(srcJpg).toString());
+        QVERIFY(imported.value("ok").toBool());
+        const QString mdSnippet = imported.value("markdown").toString();
+        QVERIFY2(mdSnippet.startsWith("![drop-source](Assets/"), qPrintable(mdSnippet));
+        QVERIFY2(mdSnippet.endsWith(".jpg)"), qPrintable(mdSnippet));
+        QVERIFY(QFileInfo::exists(imported.value("absPath").toString()));
+
+        // Paste a raw Wayland-style image/png MIME payload via clipboard.
+        QImage clipImg(64, 48, QImage::Format_RGB32);
+        clipImg.fill(Qt::cyan);
+        QByteArray pngBytes;
+        QBuffer buf(&pngBytes);
+        buf.open(QIODevice::WriteOnly);
+        QVERIFY(clipImg.save(&buf, "PNG"));
+
+        auto *mime = new QMimeData;
+        mime->setData("image/png", pngBytes);
+        QGuiApplication::clipboard()->setMimeData(mime);
+
+        const QVariantMap pasted = backend.pasteImageFromClipboardForEditor();
+        QVERIFY(pasted.value("handled").toBool());
+        QVERIFY(pasted.value("ok").toBool());
+        QVERIFY(pasted.value("markdown").toString().startsWith("![pasted-image](Assets/"));
+        QVERIFY(QFileInfo::exists(pasted.value("absPath").toString()));
+    }
+
+    void editablePreviewAndContextMenuPersistAcrossBothViews() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        auto *proof = new Proofreader(dir.filePath("dict.txt"));
+        Backend backend(&theme, nullptr, false, nullptr, proof);
+        proof->setParent(&backend);
+
+        const QString docPath = dir.filePath("preview_edit.md");
+        QVERIFY(write(docPath, "Hello world\n"));
+        QVERIFY(backend.openPath(docPath));
+        backend.setAssetsDirectoryOverride(dir.filePath("Assets"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *editorDrop = item(window->contentItem(), "editorDropArea");
+        auto *previewDrop = item(window->contentItem(), "previewDropArea");
+        QVERIFY(editorDrop && previewDrop);
+
+        auto *previewText = item(window->contentItem(), "previewPaneText");
+        QVERIFY(previewText);
+        QVERIFY(!previewText->property("readOnly").toBool());
+
+        // Right-click inside the Preview pane to open the persistent MarkdownIconMenu.
+        const QPoint previewPt = previewText->mapToScene(QPointF(40, 40)).toPoint();
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, previewPt);
+        auto *menu = window->findChild<QObject *>("markdownIconMenu");
+        QVERIFY(menu);
+        QTRY_VERIFY(menu->property("opened").toBool());
+
+        // Click Bold inside the menu opened from Preview and confirm Markdown updates!
+        auto *menuContent = menu->property("contentItem").value<QQuickItem *>();
+        auto *boldTile = item(menuContent, "mdAction_bold");
+        QVERIFY(boldTile);
+        const QPoint boldPt = boldTile->mapToScene(QPointF(boldTile->width() / 2, boldTile->height() / 2)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, boldPt);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QTRY_VERIFY2(backend.text().contains("**bold text**"), qPrintable(backend.text()));
+
+        // Paste clipboard image in Preview via Meta+V (Super+V) and verify Assets/ save + Markdown sync.
+        QImage superImg(40, 40, QImage::Format_RGB32);
+        superImg.fill(Qt::yellow);
+        auto *mime = new QMimeData;
+        mime->setImageData(superImg);
+        QGuiApplication::clipboard()->setMimeData(mime);
+
+        previewText->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_V, Qt::MetaModifier);
+        QTRY_VERIFY2(backend.text().contains("![pasted-image]("), qPrintable(backend.text()));
+
+        // Switch to full-screen Preview mode (Ctrl+3) and verify context menu still opens via Ctrl+Shift+M.
+        QTest::keyClick(window, Qt::Key_3, Qt::ControlModifier);
+        QTRY_COMPARE(backend.viewMode(), 2);
+        previewText->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
 };

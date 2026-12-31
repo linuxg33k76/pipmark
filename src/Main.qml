@@ -30,6 +30,8 @@ ApplicationWindow {
     // Tracks pending destructive action behind the unsaved-changes dialog.
     property string pendingAction: ""
     property bool loadingEditorText: false
+    property bool syncingPreview: false
+    property string activePane: "edit"
     property bool findOpen: false
     property bool findCaseSensitive: false
     property bool proofPanelOpen: false
@@ -38,7 +40,11 @@ ApplicationWindow {
     property bool pendingScrollToCursor: false
     property int lastCursorPos: 0
     property int lastTextLen: 0
+    property bool previewPendingScrollToCursor: false
+    property int previewLastCursorPos: 0
+    property int previewLastTextLen: 0
     signal cursorClickReset()
+    signal previewCursorClickReset()
 
     function syncEditorFromBackend() {
         loadingEditorText = true
@@ -53,6 +59,67 @@ ApplicationWindow {
         updateCursorStats()
     }
 
+    function syncEditorFromPreviewEdit() {
+        loadingEditorText = true
+        const savedPos = editor.cursorPosition
+        const savedScroll = editorFlick.contentY
+        editor.text = backend.text
+        editor.cursorPosition = Math.min(savedPos, editor.text.length)
+        editorFlick.contentY = Math.min(savedScroll, Math.max(0, editorFlick.contentHeight - editorFlick.height))
+        lastTextLen = editor.text.length
+        loadingEditorText = false
+        updateCursorStats()
+    }
+
+    function syncPreviewFromBackend(force) {
+        if (!force && previewText.activeFocus)
+            return
+        syncingPreview = true
+        const savedScroll = previewFlick.contentY
+        previewText.text = backend.renderedHtml
+        previewLastCursorPos = previewText.cursorPosition
+        previewLastTextLen = previewText.length
+        previewPendingScrollToCursor = false
+        previewFlick.contentY = force
+            ? 0
+            : Math.min(savedScroll, Math.max(0, previewFlick.contentHeight - previewFlick.height))
+        syncingPreview = false
+    }
+
+    function isPasteKeyEvent(event) {
+        const isV = event.key === Qt.Key_V
+            && ((event.modifiers & Qt.ControlModifier) || (event.modifiers & Qt.MetaModifier))
+            && !(event.modifiers & Qt.AltModifier)
+        const isShiftIns = event.key === Qt.Key_Insert && (event.modifiers & Qt.ShiftModifier)
+        return isV || isShiftIns
+    }
+
+    function pasteIntoActivePane() {
+        if (win.activePane === "preview" && backend.viewMode !== 0) {
+            previewText.forceActiveFocus()
+            const maxW = Math.max(180, Math.floor(previewText.width - 56))
+            if (backend.pasteIntoRichDocument(previewText.textDocument, previewText.cursorPosition, maxW))
+                return
+            previewText.paste()
+            return
+        }
+        editor.forceActiveFocus()
+        const res = backend.pasteImageFromClipboardForEditor()
+        if (res && res.handled) {
+            if (res.ok && res.markdown !== undefined) {
+                const start = Math.min(editor.selectionStart, editor.selectionEnd)
+                const end = Math.max(editor.selectionStart, editor.selectionEnd)
+                editor.remove(start, end)
+                editor.insert(start, res.markdown)
+                editor.cursorPosition = start + res.markdown.length
+                updateCursorStats()
+                win.requestScrollCursorIntoView()
+            }
+            return
+        }
+        editor.paste()
+    }
+
     function updateCursorStats() {
         var pos = Math.min(editor.cursorPosition, editor.text.length)
         var before = editor.text.slice(0, pos)
@@ -64,6 +131,12 @@ ApplicationWindow {
     }
 
     function applyFormat(action) {
+        if (win.activePane === "preview" && backend.viewMode !== 0) {
+            previewText.forceActiveFocus()
+            backend.applyRichTextFormat(previewText.textDocument, previewText.selectionStart,
+                                        previewText.selectionEnd, action)
+            return
+        }
         var edit = backend.computeFormatEdit(action, editor.text, editor.selectionStart, editor.selectionEnd)
         if (!edit || edit.replacement === undefined)
             return
@@ -76,14 +149,18 @@ ApplicationWindow {
     }
 
     function handleEditAction(action) {
-        editor.forceActiveFocus()
+        if (action === "paste") {
+            win.pasteIntoActivePane()
+            return
+        }
+        const target = (win.activePane === "preview" && backend.viewMode !== 0) ? previewText : editor
+        target.forceActiveFocus()
         switch (action) {
-        case "undo":      editor.undo(); break
-        case "redo":      editor.redo(); break
-        case "cut":       editor.cut(); break
-        case "copy":      editor.copy(); break
-        case "paste":     editor.paste(); break
-        case "selectall": editor.selectAll(); break
+        case "undo":      target.undo(); break
+        case "redo":      target.redo(); break
+        case "cut":       target.cut(); break
+        case "copy":      target.copy(); break
+        case "selectall": target.selectAll(); break
         }
     }
 
@@ -97,6 +174,13 @@ ApplicationWindow {
     }
 
     function openContextMenuAtCursor() {
+        if (win.activePane === "preview" && backend.viewMode !== 0) {
+            const prect = previewText.positionToRectangle(previewText.cursorPosition)
+            const ppt = previewText.mapToItem(win.contentItem, prect.x, prect.y + prect.height + 4)
+            contextMenu.activeIssue = { found: false }
+            contextMenu.openAt(ppt.x, ppt.y, win.width, win.height, true)
+            return
+        }
         const rect = editor.positionToRectangle(editor.cursorPosition)
         const pt = editor.mapToItem(win.contentItem, rect.x, rect.y + rect.height + 4)
         contextMenu.activeIssue = backend.proofIssueAt(editor.cursorPosition)
@@ -191,6 +275,32 @@ ApplicationWindow {
         }
     }
 
+    function requestScrollPreviewCursorIntoView() {
+        if (win.syncingPreview)
+            return
+        win.previewPendingScrollToCursor = true
+        Qt.callLater(win.flushPreviewScrollToCursor)
+    }
+
+    function flushPreviewScrollToCursor() {
+        if (!win.previewPendingScrollToCursor)
+            return
+        win.previewPendingScrollToCursor = false
+        if (win.syncingPreview)
+            return
+        const r = previewText.cursorRectangle
+        if (r.height <= 0)
+            return
+        const topPad = 24
+        const bottomPad = 28
+        const maxScroll = Math.max(0, previewFlick.contentHeight - previewFlick.height)
+        if (r.y < previewFlick.contentY + topPad) {
+            previewFlick.contentY = Math.max(0, Math.min(maxScroll, r.y - topPad))
+        } else if (r.y + r.height > previewFlick.contentY + previewFlick.height - bottomPad) {
+            previewFlick.contentY = Math.max(0, Math.min(maxScroll, r.y + r.height + bottomPad - previewFlick.height))
+        }
+    }
+
     function formatPad(num, digits) {
         var s = String(num)
         while (s.length < digits)
@@ -212,6 +322,7 @@ ApplicationWindow {
             return
         }
         win.pendingScrollToCursor = false
+        win.previewPendingScrollToCursor = false
         const maxScroll = Math.max(0, flick.contentHeight - flick.height)
         flick.contentY = Math.max(0, Math.min(maxScroll, flick.contentY - delta))
         wheelEvent.accepted = true
@@ -227,6 +338,13 @@ ApplicationWindow {
         target: backend
         function onDocumentReplaced() {
             win.syncEditorFromBackend()
+            win.syncPreviewFromBackend(true)
+        }
+        function onDocumentEditedFromPreview() {
+            win.syncEditorFromPreviewEdit()
+        }
+        function onRenderedHtmlChanged() {
+            win.syncPreviewFromBackend(false)
         }
         function onSaveSucceeded() {
             if (win.pendingAction !== "")
@@ -265,6 +383,7 @@ ApplicationWindow {
         win.height = backend.windowHeight
         win.splitRatio = backend.splitRatio
         syncEditorFromBackend()
+        syncPreviewFromBackend(true)
         backend.attachHighlighter(editor.textDocument)
         editor.forceActiveFocus()
     }
@@ -285,16 +404,16 @@ ApplicationWindow {
     Shortcut { sequence: "Shift+F3"; enabled: win.findOpen; onActivated: win.runFindPrev() }
     Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !settingsDialog.opened && !dictionaryDialog.opened && !unsavedDialog.opened; onActivated: win.closeFind() }
 
-    Shortcut { sequence: "Ctrl+1"; onActivated: backend.viewMode = 0 }
+    Shortcut { sequence: "Ctrl+1"; onActivated: { backend.viewMode = 0; win.activePane = "edit"; editor.forceActiveFocus() } }
     Shortcut { sequence: "Ctrl+2"; onActivated: backend.viewMode = 1 }
-    Shortcut { sequence: "Ctrl+3"; onActivated: backend.viewMode = 2 }
+    Shortcut { sequence: "Ctrl+3"; onActivated: { backend.viewMode = 2; win.activePane = "preview"; previewText.forceActiveFocus() } }
 
-    Shortcut { sequence: "Ctrl+B"; enabled: backend.viewMode !== 2; onActivated: win.applyFormat("bold") }
-    Shortcut { sequence: "Ctrl+I"; enabled: backend.viewMode !== 2; onActivated: win.applyFormat("italic") }
-    Shortcut { sequence: "Ctrl+Shift+X"; enabled: backend.viewMode !== 2; onActivated: win.applyFormat("strike") }
-    Shortcut { sequence: "Ctrl+`"; enabled: backend.viewMode !== 2; onActivated: win.applyFormat("code") }
-    Shortcut { sequence: "Ctrl+K"; enabled: backend.viewMode !== 2; onActivated: win.applyFormat("link") }
-    Shortcut { sequence: "Ctrl+Shift+M"; enabled: backend.viewMode !== 2; onActivated: win.openContextMenuAtCursor() }
+    Shortcut { sequence: "Ctrl+B"; onActivated: win.applyFormat("bold") }
+    Shortcut { sequence: "Ctrl+I"; onActivated: win.applyFormat("italic") }
+    Shortcut { sequence: "Ctrl+Shift+X"; onActivated: win.applyFormat("strike") }
+    Shortcut { sequence: "Ctrl+`"; onActivated: win.applyFormat("code") }
+    Shortcut { sequence: "Ctrl+K"; onActivated: win.applyFormat("link") }
+    Shortcut { sequence: "Ctrl+Shift+M"; onActivated: win.openContextMenuAtCursor() }
 
     Shortcut { sequence: "Ctrl+Shift+P"; onActivated: backend.cyclePalette() }
     Shortcut { sequence: "Ctrl+Shift+L"; onActivated: backend.scanlinesEnabled = !backend.scanlinesEnabled }
@@ -478,8 +597,13 @@ ApplicationWindow {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: {
                                             backend.viewMode = tabItem.modelData.mode
-                                            if (tabItem.modelData.mode !== 2)
+                                            if (tabItem.modelData.mode === 2) {
+                                                win.activePane = "preview"
+                                                previewText.forceActiveFocus()
+                                            } else {
+                                                win.activePane = "edit"
                                                 editor.forceActiveFocus()
+                                            }
                                         }
                                     }
 
@@ -775,7 +899,10 @@ ApplicationWindow {
                                         Layout.preferredHeight: 24
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: win.openContextMenuAtCursor()
+                                        onClicked: {
+                                            win.activePane = "edit"
+                                            win.openContextMenuAtCursor()
+                                        }
 
                                         Accessible.role: Accessible.Button
                                         Accessible.name: qsTr("Open Markdown icon menu")
@@ -1029,12 +1156,33 @@ ApplicationWindow {
                                                 Qt.callLater(win.flushScrollToCursor)
                                         }
 
+                                        onActiveFocusChanged: {
+                                            if (activeFocus)
+                                                win.activePane = "edit"
+                                        }
+
+                                        Keys.priority: Keys.BeforeItem
+                                        Keys.onShortcutOverride: function(event) {
+                                            if (win.isPasteKeyEvent(event))
+                                                event.accepted = true
+                                        }
+                                        Keys.onPressed: function(event) {
+                                            if (win.isPasteKeyEvent(event)) {
+                                                win.activePane = "edit"
+                                                win.pasteIntoActivePane()
+                                                event.accepted = true
+                                            }
+                                        }
+
                                         // Reset caret blink immediately even when clicking the exact same
                                         // position, without stealing left-button drag selection.
                                         TapHandler {
                                             acceptedButtons: Qt.LeftButton
                                             grabPermissions: PointerHandler.ApprovesTakeOverByAnything
-                                            onTapped: win.cursorClickReset()
+                                            onTapped: {
+                                                win.activePane = "edit"
+                                                win.cursorClickReset()
+                                            }
                                         }
 
                                         // Right-click opens the full Markdown Icon Menu right at the pointer
@@ -1042,12 +1190,68 @@ ApplicationWindow {
                                         TapHandler {
                                             acceptedButtons: Qt.RightButton
                                             onTapped: function(eventPoint) {
+                                                win.activePane = "edit"
                                                 const textPos = editor.positionAt(eventPoint.position.x, eventPoint.position.y)
                                                 contextMenu.activeIssue = backend.proofIssueAt(textPos)
                                                 const pt = editor.mapToItem(win.contentItem, eventPoint.position.x, eventPoint.position.y)
                                                 contextMenu.openAt(pt.x, pt.y, win.width, win.height)
                                             }
                                         }
+                                    }
+                                }
+
+                                // Drag-and-drop image overlay for the Markdown source editor.
+                                DropArea {
+                                    id: editorDropArea
+                                    objectName: "editorDropArea"
+                                    anchors.fill: editorFlick
+                                    z: 10
+                                    onDropped: function(drop) {
+                                        if (!drop.hasUrls)
+                                            return
+                                        win.activePane = "edit"
+                                        const pt = editorDropArea.mapToItem(editor, drop.x, drop.y)
+                                        let insertPos = editor.positionAt(pt.x, pt.y)
+                                        if (insertPos < 0)
+                                            insertPos = editor.cursorPosition
+                                        const snippets = []
+                                        for (let i = 0; i < drop.urls.length; ++i) {
+                                            const urlStr = drop.urls[i].toString()
+                                            if (!backend.isImageFileUrl(urlStr))
+                                                continue
+                                            const res = backend.importImagePathForEditor(urlStr)
+                                            if (res && res.ok && res.markdown !== undefined)
+                                                snippets.push(res.markdown)
+                                        }
+                                        if (snippets.length > 0) {
+                                            const block = snippets.join("\n")
+                                            editor.forceActiveFocus()
+                                            editor.insert(insertPos, block)
+                                            editor.cursorPosition = insertPos + block.length
+                                            win.updateCursorStats()
+                                            win.requestScrollCursorIntoView()
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    anchors.fill: editorFlick
+                                    anchors.margins: 8
+                                    z: 11
+                                    visible: editorDropArea.containsDrag
+                                    color: p.surfaceBg
+                                    opacity: 0.9
+                                    border.width: 2
+                                    border.color: p.accent
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: qsTr("[ DROP IMAGE TO INSERT ]")
+                                        color: p.fgBright
+                                        font.family: win.monoFont
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                        font.letterSpacing: 1
                                     }
                                 }
 
@@ -1175,11 +1379,48 @@ ApplicationWindow {
                                     Text {
                                         text: backend.scrollSyncEnabled && workspace.isSplit
                                               ? qsTr("SCROLL SYNC: ON")
-                                              : qsTr("LIVE PREVIEW")
+                                              : qsTr("EDITABLE PREVIEW")
                                         color: p.fgDim
                                         font.family: win.monoFont
                                         font.pixelSize: 9
                                         font.letterSpacing: 0.8
+                                    }
+
+                                    MouseArea {
+                                        id: previewToolkitMouse
+                                        objectName: "previewMdToolkitButton"
+                                        Layout.preferredWidth: Math.max(24, previewToolkitBadge.implicitWidth)
+                                        Layout.preferredHeight: 24
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            win.activePane = "preview"
+                                            previewText.forceActiveFocus()
+                                            win.openContextMenuAtCursor()
+                                        }
+
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: qsTr("Open Markdown icon menu in preview")
+
+                                        Rectangle {
+                                            id: previewToolkitBadge
+                                            implicitWidth: previewBadgeText.implicitWidth + 12
+                                            implicitHeight: 24
+                                            anchors.centerIn: parent
+                                            color: previewToolkitMouse.containsMouse ? p.fg : "transparent"
+                                            border.color: p.border
+                                            border.width: 1
+
+                                            Text {
+                                                id: previewBadgeText
+                                                anchors.centerIn: parent
+                                                text: qsTr("MD +")
+                                                color: previewToolkitMouse.containsMouse ? p.screenBg : p.accent
+                                                font.family: win.monoFont
+                                                font.pixelSize: 9
+                                                font.bold: true
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1223,17 +1464,19 @@ ApplicationWindow {
                                 TextEdit {
                                     id: previewText
                                     objectName: "previewPaneText"
-                                    Accessible.role: Accessible.Document
-                                    Accessible.name: qsTr("Rendered Markdown preview")
+                                    Accessible.role: Accessible.EditableText
+                                    Accessible.name: qsTr("Editable Markdown preview")
                                     readonly property int maxMeasureWidth: Math.max(540, backend.fontSize * 50)
                                     width: backend.viewMode === 2
                                            ? Math.min(previewFlick.width - 12, maxMeasureWidth)
                                            : (previewFlick.width - 12)
+                                    height: Math.max(previewFlick.height, paintedHeight + 48)
                                     x: backend.viewMode === 2
                                        ? Math.max(0, Math.floor((previewFlick.width - 12 - width) / 2))
                                        : 0
-                                    readOnly: true
+                                    readOnly: false
                                     selectByMouse: true
+                                    persistentSelection: true
                                     textFormat: TextEdit.RichText
                                     wrapMode: TextEdit.Wrap
                                     leftPadding: 20
@@ -1245,7 +1488,88 @@ ApplicationWindow {
                                     selectedTextColor: p.fgBright
                                     font.family: win.monoFont
                                     font.pixelSize: backend.fontSize
-                                    text: backend.renderedHtml
+
+                                    cursorDelegate: Rectangle {
+                                        id: previewCursor
+                                        objectName: "previewCursor"
+                                        z: 10
+                                        width: Math.max(3, Math.round(previewText.font.pixelSize * 0.2))
+                                        color: p.fgBright
+                                        visible: previewText.activeFocus
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            anchors.margins: -1
+                                            z: -1
+                                            color: "transparent"
+                                            border.color: p.light ? Qt.rgba(1, 1, 1, 0.7) : Qt.rgba(0, 0, 0, 0.75)
+                                            border.width: 1
+                                        }
+
+                                        function resetBlink() {
+                                            previewBlinkAnim.stop()
+                                            previewCursor.opacity = 1.0
+                                            if (previewText.activeFocus && !backend.reducedMotion)
+                                                previewBlinkAnim.start()
+                                        }
+
+                                        SequentialAnimation {
+                                            id: previewBlinkAnim
+                                            loops: Animation.Infinite
+                                            PauseAnimation { duration: 550 }
+                                            NumberAnimation { target: previewCursor; property: "opacity"; to: 0.0; duration: 60 }
+                                            PauseAnimation { duration: 400 }
+                                            NumberAnimation { target: previewCursor; property: "opacity"; to: 1.0; duration: 60 }
+                                        }
+
+                                        Component.onCompleted: resetBlink()
+
+                                        Connections {
+                                            target: previewText
+                                            function onActiveFocusChanged() { previewCursor.resetBlink() }
+                                            function onCursorPositionChanged() { previewCursor.resetBlink() }
+                                            function onCursorRectangleChanged() { previewCursor.resetBlink() }
+                                            function onTextChanged() { previewCursor.resetBlink() }
+                                        }
+
+                                        Connections {
+                                            target: backend
+                                            function onSettingsChanged() { previewCursor.resetBlink() }
+                                        }
+
+                                        Connections {
+                                            target: win
+                                            function onPreviewCursorClickReset() { previewCursor.resetBlink() }
+                                        }
+                                    }
+
+                                    onActiveFocusChanged: {
+                                        if (activeFocus)
+                                            win.activePane = "preview"
+                                    }
+
+                                    onTextChanged: {
+                                        if (!win.syncingPreview && previewText.activeFocus) {
+                                            backend.updateTextFromPreviewDocument(previewText.textDocument)
+                                            if (length !== win.previewLastTextLen) {
+                                                win.previewLastTextLen = length
+                                                win.requestScrollPreviewCursorIntoView()
+                                            }
+                                        }
+                                    }
+
+                                    onCursorPositionChanged: {
+                                        if (!win.syncingPreview && previewText.activeFocus
+                                                && previewText.cursorPosition !== win.previewLastCursorPos) {
+                                            win.previewLastCursorPos = previewText.cursorPosition
+                                            win.requestScrollPreviewCursorIntoView()
+                                        }
+                                    }
+
+                                    onCursorRectangleChanged: {
+                                        if (win.previewPendingScrollToCursor && !win.syncingPreview && previewText.activeFocus)
+                                            Qt.callLater(win.flushPreviewScrollToCursor)
+                                    }
 
                                     onLinkActivated: function(link) {
                                         backend.openExternalLink(link)
@@ -1255,11 +1579,91 @@ ApplicationWindow {
                                         backend.previewWidth = Math.max(180, Math.floor(width - 56))
                                     }
 
+                                    Keys.priority: Keys.BeforeItem
+                                    Keys.onShortcutOverride: function(event) {
+                                        if (win.isPasteKeyEvent(event))
+                                            event.accepted = true
+                                    }
+                                    Keys.onPressed: function(event) {
+                                        if (win.isPasteKeyEvent(event)) {
+                                            win.activePane = "preview"
+                                            win.pasteIntoActivePane()
+                                            event.accepted = true
+                                        }
+                                    }
+
+                                    TapHandler {
+                                        acceptedButtons: Qt.LeftButton
+                                        grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+                                        onTapped: {
+                                            win.activePane = "preview"
+                                            win.previewCursorClickReset()
+                                        }
+                                    }
+
+                                    TapHandler {
+                                        acceptedButtons: Qt.RightButton
+                                        onTapped: function(eventPoint) {
+                                            win.activePane = "preview"
+                                            contextMenu.activeIssue = { found: false }
+                                            const pt = previewText.mapToItem(win.contentItem, eventPoint.position.x, eventPoint.position.y)
+                                            contextMenu.openAt(pt.x, pt.y, win.width, win.height)
+                                        }
+                                    }
+
                                     HoverHandler {
                                         cursorShape: previewText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
                                     }
                                 }
                             }
+
+                                // Drag-and-drop image overlay for the editable Preview pane.
+                                DropArea {
+                                    id: previewDropArea
+                                    objectName: "previewDropArea"
+                                    anchors.fill: previewFlick
+                                    z: 10
+                                    onDropped: function(drop) {
+                                        if (!drop.hasUrls)
+                                            return
+                                        win.activePane = "preview"
+                                        const pt = previewDropArea.mapToItem(previewText, drop.x, drop.y)
+                                        const dropPos = previewText.positionAt(pt.x, pt.y)
+                                        const maxW = Math.max(180, Math.floor(previewText.width - 56))
+                                        for (let i = 0; i < drop.urls.length; ++i) {
+                                            const urlStr = drop.urls[i].toString()
+                                            if (!backend.isImageFileUrl(urlStr))
+                                                continue
+                                            backend.attachImageIntoRichDocument(
+                                                previewText.textDocument,
+                                                urlStr,
+                                                dropPos >= 0 ? dropPos : previewText.cursorPosition,
+                                                maxW)
+                                        }
+                                        previewText.forceActiveFocus()
+                                    }
+                                }
+
+                                Rectangle {
+                                    anchors.fill: previewFlick
+                                    anchors.margins: 8
+                                    z: 11
+                                    visible: previewDropArea.containsDrag
+                                    color: p.surfaceBg
+                                    opacity: 0.9
+                                    border.width: 2
+                                    border.color: p.accent
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: qsTr("[ DROP IMAGE TO INSERT ]")
+                                        color: p.fgBright
+                                        font.family: win.monoFont
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                        font.letterSpacing: 1
+                                    }
+                                }
 
                                 MouseArea {
                                     anchors.fill: previewFlick
@@ -1572,9 +1976,11 @@ ApplicationWindow {
         themeColors: win.p
         fontFamily: win.monoFont
         cornerRadius: theme.radius
-        canUndo: editor.canUndo
-        canRedo: editor.canRedo
-        hasSelection: editor.selectionStart !== editor.selectionEnd
+        canUndo: win.activePane === "preview" && backend.viewMode !== 0 ? previewText.canUndo : editor.canUndo
+        canRedo: win.activePane === "preview" && backend.viewMode !== 0 ? previewText.canRedo : editor.canRedo
+        hasSelection: win.activePane === "preview" && backend.viewMode !== 0
+                      ? (previewText.selectionStart !== previewText.selectionEnd)
+                      : (editor.selectionStart !== editor.selectionEnd)
         rightToLeft: win.rightToLeft
         onFormatTriggered: function(action) {
             win.applyFormat(action)

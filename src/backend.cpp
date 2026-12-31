@@ -1,13 +1,27 @@
 #include "backend.h"
 
+#include <QClipboard>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QImage>
+#include <QImageReader>
+#include <QMimeData>
 #include <QQuickTextDocument>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
+#include <QStandardPaths>
+#include <QTextBlock>
+#include <QTextCharFormat>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <QTextImageFormat>
+#include <QTextList>
+#include <QTextListFormat>
 #include <cmath>
 
 #include "filepicker.h"
@@ -667,6 +681,514 @@ void Backend::updateTextFromEditor(const QString &rawText) {
     scheduleAutosave();
     if (m_proofreader)
         m_proofreader->scheduleCheck(m_text);
+}
+
+namespace {
+
+constexpr int kMaxPastedImageDimension = 1920;
+
+QString hexColor(const QColor &c) {
+    return c.name(QColor::HexRgb);
+}
+
+QString sanitizeFileStem(const QString &stem) {
+    QString out = stem.trimmed().toLower();
+    out.replace(QRegularExpression(QStringLiteral("[^a-z0-9_-]+")), QStringLiteral("-"));
+    out.remove(QRegularExpression(QStringLiteral("^-+|-+$")));
+    if (out.isEmpty())
+        out = QStringLiteral("image");
+    if (out.size() > 48)
+        out.truncate(48);
+    return out;
+}
+
+QString localPathFromUrlOrPath(const QString &pathOrUrl) {
+    const QString trimmed = pathOrUrl.trimmed();
+    if (trimmed.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive)) {
+        const QUrl url(trimmed);
+        return url.isLocalFile() ? url.toLocalFile() : QString();
+    }
+    return trimmed;
+}
+
+QImage readClipboardImage(const QClipboard *cb) {
+    if (!cb)
+        return {};
+    const QMimeData *mime = cb->mimeData();
+    if (mime) {
+        if (mime->hasImage()) {
+            QImage img = qvariant_cast<QImage>(mime->imageData());
+            if (!img.isNull())
+                return img;
+        }
+        // Wayland compositors frequently expose raw image/* MIME formats without hasImage().
+        const QStringList preferredFormats{
+            QStringLiteral("image/png"),
+            QStringLiteral("image/jpeg"),
+            QStringLiteral("image/webp"),
+            QStringLiteral("image/gif"),
+            QStringLiteral("image/bmp"),
+        };
+        for (const QString &fmt : preferredFormats) {
+            if (mime->hasFormat(fmt)) {
+                QImage img = QImage::fromData(mime->data(fmt));
+                if (!img.isNull())
+                    return img;
+            }
+        }
+        for (const QString &fmt : mime->formats()) {
+            if (fmt.startsWith(QLatin1String("image/"))) {
+                QImage img = QImage::fromData(mime->data(fmt));
+                if (!img.isNull())
+                    return img;
+            }
+        }
+    }
+    const QImage direct = cb->image();
+    return direct.isNull() ? QImage() : direct;
+}
+
+void insertImageIntoTextDocument(QTextDocument *td, int cursorPosition, const QString &absPath,
+                                 const QString &alt, int maxImageWidth) {
+    if (!td)
+        return;
+    const int maxPos = td->characterCount() > 0 ? td->characterCount() - 1 : 0;
+    const int pos = (cursorPosition >= 0 && cursorPosition <= maxPos) ? cursorPosition : maxPos;
+    QTextCursor cursor(td);
+    cursor.setPosition(pos);
+
+    QImageReader reader(absPath);
+    reader.setAutoTransform(true);
+    const QSize sz = reader.size();
+    QTextImageFormat imgFmt;
+    imgFmt.setName(QUrl::fromLocalFile(absPath).toString(QUrl::FullyEncoded));
+    imgFmt.setProperty(QTextFormat::ImageAltText, alt);
+    imgFmt.setProperty(QTextFormat::ImageTitle, alt);
+    if (sz.isValid() && sz.width() > 0 && sz.height() > 0) {
+        int w = sz.width();
+        int h = sz.height();
+        const int maxW = qMax(120, maxImageWidth);
+        if (w > maxW) {
+            h = qMax(1, qRound(static_cast<double>(h) * maxW / w));
+            w = maxW;
+        }
+        imgFmt.setWidth(w);
+        imgFmt.setHeight(h);
+    } else if (maxImageWidth > 0) {
+        imgFmt.setWidth(qMax(120, maxImageWidth));
+    }
+
+    if (pos > 0 && td->characterAt(pos - 1) != QChar::ParagraphSeparator)
+        cursor.insertBlock();
+    cursor.insertImage(imgFmt);
+    cursor.insertBlock();
+}
+
+} // namespace
+
+QString Backend::assetsDirectory() const {
+    if (!m_assetsOverrideDir.isEmpty())
+        return m_assetsOverrideDir;
+    if (!m_filePath.isEmpty())
+        return QFileInfo(m_filePath).dir().filePath(QStringLiteral("Assets"));
+    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    return QDir(dataDir.isEmpty() ? QDir::tempPath() : dataDir).filePath(QStringLiteral("Assets"));
+}
+
+bool Backend::isImageFileUrl(const QString &pathOrUrl) const {
+    const QString local = localPathFromUrlOrPath(pathOrUrl);
+    if (local.isEmpty())
+        return false;
+    const QString ext = QFileInfo(local).suffix().toLower();
+    return ext == QStringLiteral("png")
+        || ext == QStringLiteral("jpg")
+        || ext == QStringLiteral("jpeg")
+        || ext == QStringLiteral("webp")
+        || ext == QStringLiteral("gif")
+        || ext == QStringLiteral("bmp");
+}
+
+QVariantMap Backend::saveImageToAssets(const QImage &image, const QString &hint,
+                                       const QString &preferredExt) {
+    if (image.isNull())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), tr("Clipboard does not contain a valid image.")}};
+
+    const QString assetsDirPath = assetsDirectory();
+    QDir assetsDir(assetsDirPath);
+    if (!assetsDir.exists() && !assetsDir.mkpath(QStringLiteral("."))) {
+        const QString msg = tr("Could not create Assets folder: %1").arg(assetsDirPath);
+        setStatus(msg, true);
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), msg}};
+    }
+
+    QImage scaled = image;
+    if (scaled.width() > kMaxPastedImageDimension || scaled.height() > kMaxPastedImageDimension) {
+        scaled = scaled.scaled(kMaxPastedImageDimension, kMaxPastedImageDimension,
+                               Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+
+    const QString pref = preferredExt.toLower();
+    const bool useJpeg = (pref == QStringLiteral("jpg") || pref == QStringLiteral("jpeg"))
+                         && !scaled.hasAlphaChannel();
+    const QString ext = useJpeg ? QStringLiteral("jpg") : QStringLiteral("png");
+    const QString stem = sanitizeFileStem(hint);
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+
+    QString fileName = QStringLiteral("%1-%2.%3").arg(stamp, stem, ext);
+    QString absPath = assetsDir.filePath(fileName);
+    int suffix = 2;
+    while (QFileInfo::exists(absPath)) {
+        fileName = QStringLiteral("%1-%2-%3.%4").arg(stamp, stem).arg(suffix++).arg(ext);
+        absPath = assetsDir.filePath(fileName);
+    }
+
+    QSaveFile out(absPath);
+    out.setDirectWriteFallback(false);
+    if (!out.open(QIODevice::WriteOnly)) {
+        const QString msg = tr("Could not save image: %1").arg(out.errorString());
+        setStatus(msg, true);
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), msg}};
+    }
+    const bool saved = useJpeg
+        ? scaled.save(&out, "JPG", 88)
+        : scaled.save(&out, "PNG");
+    if (!saved || !out.commit()) {
+        const QString msg = tr("Could not write image file: %1").arg(fileName);
+        setStatus(msg, true);
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), msg}};
+    }
+
+    const bool useRelative = !m_filePath.isEmpty() && m_assetsOverrideDir.isEmpty();
+    const QString mdPath = useRelative
+        ? (QStringLiteral("Assets/") + fileName)
+        : absPath;
+    const QString safeMdPath = mdPath.contains(' ') ? (QStringLiteral("<") + mdPath + QStringLiteral(">")) : mdPath;
+    const qint64 bytes = QFileInfo(absPath).size();
+    setStatus(tr("Saved image (%1 KB) to Assets").arg(qMax<qint64>(1, bytes / 1024)));
+
+    return {
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("absPath"), absPath},
+        {QStringLiteral("markdownPath"), mdPath},
+        {QStringLiteral("markdown"), QStringLiteral("![%1](%2)").arg(stem, safeMdPath)},
+        {QStringLiteral("alt"), stem},
+        {QStringLiteral("bytes"), bytes},
+    };
+}
+
+QVariantMap Backend::importLocalImageFile(const QString &pathOrUrl) {
+    const QString localPath = localPathFromUrlOrPath(pathOrUrl);
+    if (localPath.isEmpty())
+        return {{QStringLiteral("ok"), false}};
+
+    const QFileInfo fi(localPath);
+    if (!fi.exists() || !fi.isFile()) {
+        const QString msg = tr("Image not found: %1").arg(localPath);
+        setStatus(msg, true);
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), msg}};
+    }
+    if (!isImageFileUrl(localPath)) {
+        const QString msg = tr("Unsupported image format: %1").arg(fi.suffix().toUpper());
+        setStatus(msg, true);
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), msg}};
+    }
+
+    QImageReader reader(localPath);
+    reader.setAutoTransform(true);
+    const QImage img = reader.read();
+    if (img.isNull()) {
+        const QString msg = tr("Could not read image: %1").arg(fi.fileName());
+        setStatus(msg, true);
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), msg}};
+    }
+    return saveImageToAssets(img, fi.completeBaseName(), fi.suffix().toLower());
+}
+
+QVariantMap Backend::importImagePathForEditor(const QString &pathOrUrl) {
+    return importLocalImageFile(pathOrUrl);
+}
+
+QVariantMap Backend::pasteImageFromClipboardForEditor() {
+    const QClipboard *cb = QGuiApplication::clipboard();
+    if (!cb)
+        return {{QStringLiteral("handled"), false}};
+
+    const QImage clipImg = readClipboardImage(cb);
+    if (!clipImg.isNull()) {
+        QVariantMap res = saveImageToAssets(clipImg, QStringLiteral("pasted-image"), QStringLiteral("png"));
+        res.insert(QStringLiteral("handled"), true);
+        return res;
+    }
+
+    const QMimeData *mime = cb->mimeData();
+    if (mime && mime->hasUrls()) {
+        QStringList snippets;
+        for (const QUrl &url : mime->urls()) {
+            if (!url.isLocalFile())
+                continue;
+            const QString local = url.toLocalFile();
+            if (!isImageFileUrl(local))
+                continue;
+            const QVariantMap imported = importLocalImageFile(local);
+            if (imported.value(QStringLiteral("ok")).toBool())
+                snippets.append(imported.value(QStringLiteral("markdown")).toString());
+        }
+        if (!snippets.isEmpty()) {
+            return {
+                {QStringLiteral("handled"), true},
+                {QStringLiteral("ok"), true},
+                {QStringLiteral("markdown"), snippets.join(QStringLiteral("\n"))},
+            };
+        }
+    }
+
+    return {{QStringLiteral("handled"), false}};
+}
+
+bool Backend::attachImageIntoRichDocument(QObject *quickTextDocument, const QString &pathOrUrl,
+                                          int cursorPosition, int maxImageWidth) {
+    auto *qtd = qobject_cast<QQuickTextDocument *>(quickTextDocument);
+    if (!qtd || !qtd->textDocument())
+        return false;
+
+    const QVariantMap res = importLocalImageFile(pathOrUrl);
+    if (!res.value(QStringLiteral("ok")).toBool())
+        return false;
+
+    insertImageIntoTextDocument(qtd->textDocument(), cursorPosition,
+                                res.value(QStringLiteral("absPath")).toString(),
+                                res.value(QStringLiteral("alt")).toString(),
+                                maxImageWidth);
+    updateTextFromPreviewDocument(quickTextDocument);
+    return true;
+}
+
+bool Backend::pasteIntoRichDocument(QObject *quickTextDocument, int cursorPosition,
+                                    int maxImageWidth) {
+    auto *qtd = qobject_cast<QQuickTextDocument *>(quickTextDocument);
+    if (!qtd || !qtd->textDocument())
+        return false;
+
+    const QClipboard *cb = QGuiApplication::clipboard();
+    if (!cb)
+        return false;
+
+    const QImage clipImg = readClipboardImage(cb);
+    if (!clipImg.isNull()) {
+        const QVariantMap res = saveImageToAssets(clipImg, QStringLiteral("pasted-image"), QStringLiteral("png"));
+        if (!res.value(QStringLiteral("ok")).toBool())
+            return false;
+        insertImageIntoTextDocument(qtd->textDocument(), cursorPosition,
+                                    res.value(QStringLiteral("absPath")).toString(),
+                                    res.value(QStringLiteral("alt")).toString(),
+                                    maxImageWidth);
+        updateTextFromPreviewDocument(quickTextDocument);
+        return true;
+    }
+
+    const QMimeData *mime = cb->mimeData();
+    if (mime && mime->hasUrls()) {
+        bool inserted = false;
+        for (const QUrl &url : mime->urls()) {
+            if (!url.isLocalFile())
+                continue;
+            const QString local = url.toLocalFile();
+            if (!isImageFileUrl(local))
+                continue;
+            if (attachImageIntoRichDocument(quickTextDocument, local, cursorPosition, maxImageWidth))
+                inserted = true;
+        }
+        return inserted;
+    }
+
+    return false;
+}
+
+bool Backend::updateTextFromPreviewDocument(QObject *quickTextDocument) {
+    auto *qtd = qobject_cast<QQuickTextDocument *>(quickTextDocument);
+    if (!qtd || !qtd->textDocument())
+        return false;
+
+    const QString baseDir = m_filePath.isEmpty() ? QString() : QFileInfo(m_filePath).absolutePath();
+    const QString md = MarkdownRenderer::documentToMarkdown(qtd->textDocument(), baseDir, m_palette);
+    if (md == m_text)
+        return false;
+
+    m_text = md;
+    emit textChanged();
+    emit documentEditedFromPreview();
+    recomputeStats();
+    if (modified() != m_lastModified) {
+        m_lastModified = modified();
+        emit modifiedChanged();
+    }
+    scheduleAutosave();
+    if (m_proofreader)
+        m_proofreader->scheduleCheck(m_text);
+    return true;
+}
+
+bool Backend::applyRichTextFormat(QObject *quickTextDocument, int selStart, int selEnd,
+                                  const QString &action) {
+    auto *qtd = qobject_cast<QQuickTextDocument *>(quickTextDocument);
+    if (!qtd || !qtd->textDocument())
+        return false;
+
+    QTextDocument *td = qtd->textDocument();
+    const int docLen = td->characterCount() > 0 ? td->characterCount() - 1 : 0;
+    const int s = qBound(0, qMin(selStart, selEnd), docLen);
+    const int e = qBound(s, qMax(selStart, selEnd), docLen);
+
+    QTextCursor cursor(td);
+    cursor.setPosition(s);
+    cursor.setPosition(e, QTextCursor::KeepAnchor);
+    const QString selected = cursor.selectedText().replace(QChar::ParagraphSeparator, QChar('\n'));
+
+    if (action == QStringLiteral("bold")) {
+        QTextCharFormat fmt;
+        const bool isBold = cursor.charFormat().fontWeight() >= QFont::Bold;
+        fmt.setFontWeight(isBold ? QFont::Normal : QFont::Bold);
+        if (s == e)
+            cursor.insertText(QStringLiteral("bold text"), fmt);
+        else
+            cursor.mergeCharFormat(fmt);
+    } else if (action == QStringLiteral("italic")) {
+        QTextCharFormat fmt;
+        fmt.setFontItalic(!cursor.charFormat().fontItalic());
+        if (s == e)
+            cursor.insertText(QStringLiteral("italic text"), fmt);
+        else
+            cursor.mergeCharFormat(fmt);
+    } else if (action == QStringLiteral("strike")) {
+        QTextCharFormat fmt;
+        const bool isStrike = cursor.charFormat().fontStrikeOut();
+        fmt.setFontStrikeOut(!isStrike);
+        if (!isStrike)
+            fmt.setForeground(m_palette.fgDim);
+        else
+            fmt.setForeground(m_palette.fg);
+        if (s == e)
+            cursor.insertText(QStringLiteral("strikethrough"), fmt);
+        else
+            cursor.mergeCharFormat(fmt);
+    } else if (action == QStringLiteral("highlight")) {
+        const QTextCharFormat cur = cursor.charFormat();
+        const bool isMarked = cur.background().style() != Qt::NoBrush
+                              && cur.background().color().rgb() == m_palette.fg.rgb();
+        QTextCharFormat fmt;
+        if (isMarked) {
+            fmt.clearBackground();
+            fmt.setForeground(m_palette.fg);
+            fmt.setFontWeight(QFont::Normal);
+        } else {
+            fmt.setBackground(m_palette.fg);
+            fmt.setForeground(m_palette.screenBg);
+            fmt.setFontWeight(QFont::Bold);
+        }
+        if (s == e)
+            cursor.insertText(QStringLiteral("highlighted"), fmt);
+        else
+            cursor.mergeCharFormat(fmt);
+    } else if (action == QStringLiteral("code")) {
+        const QTextCharFormat cur = cursor.charFormat();
+        const bool isCode = cur.fontFixedPitch()
+                            || (cur.background().style() != Qt::NoBrush
+                                && cur.background().color().rgb() == m_palette.codeBg.rgb());
+        QTextCharFormat fmt;
+        if (isCode) {
+            fmt.setFontFixedPitch(false);
+            fmt.clearBackground();
+            fmt.setForeground(m_palette.fg);
+        } else {
+            fmt.setFontFixedPitch(true);
+            fmt.setBackground(m_palette.codeBg);
+            fmt.setForeground(m_palette.fgBright);
+        }
+        if (s == e)
+            cursor.insertText(QStringLiteral("code"), fmt);
+        else
+            cursor.mergeCharFormat(fmt);
+    } else if (action == QStringLiteral("h1") || action == QStringLiteral("h2") || action == QStringLiteral("h3")) {
+        const int targetLevel = action == QStringLiteral("h1") ? 1 : (action == QStringLiteral("h2") ? 2 : 3);
+        const int curLevel = cursor.blockFormat().headingLevel();
+        const int newLevel = (curLevel == targetLevel) ? 0 : targetLevel;
+        QTextBlockFormat bf;
+        bf.setHeadingLevel(newLevel);
+        cursor.mergeBlockFormat(bf);
+        QTextCharFormat cf;
+        cf.setFontWeight(newLevel > 0 ? QFont::Bold : QFont::Normal);
+        const int px = newLevel == 1 ? m_fontSize + 10
+                     : newLevel == 2 ? m_fontSize + 6
+                     : newLevel == 3 ? m_fontSize + 3
+                                     : m_fontSize;
+        cf.setProperty(QTextFormat::FontPixelSize, px);
+        cf.setForeground(newLevel > 0 && newLevel <= 2 ? m_palette.fgBright : m_palette.fg);
+        QTextCursor blockCursor = cursor;
+        blockCursor.select(QTextCursor::BlockUnderCursor);
+        blockCursor.mergeCharFormat(cf);
+    } else if (action == QStringLiteral("bullet") || action == QStringLiteral("number")) {
+        QTextListFormat listFmt;
+        listFmt.setStyle(action == QStringLiteral("number") ? QTextListFormat::ListDecimal : QTextListFormat::ListDisc);
+        cursor.createList(listFmt);
+    } else if (action == QStringLiteral("quote")) {
+        const QString body = (selected.isEmpty() ? QStringLiteral("quoted text") : selected).toHtmlEscaped().replace(QChar('\n'), QStringLiteral("<br/>"));
+        cursor.insertHtml(QStringLiteral(
+            "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin-top:6px; margin-bottom:8px;\">"
+            "<tr><td width=\"3\" bgcolor=\"%1\"></td>"
+            "<td bgcolor=\"%2\" style=\"padding:6px 12px; color:%3; font-style:italic;\">%4</td></tr></table>")
+                              .arg(hexColor(m_palette.fgBright), hexColor(m_palette.surfaceBg), hexColor(m_palette.fg), body));
+    } else if (action == QStringLiteral("task")) {
+        const QString body = (selected.isEmpty() ? QStringLiteral("task item") : selected).toHtmlEscaped();
+        cursor.insertHtml(QStringLiteral(
+            "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"2\" style=\"margin-top:4px; margin-bottom:6px;\">"
+            "<tr><td width=\"32\" style=\"vertical-align:top; white-space:nowrap;\"><span style=\"color:%1;\">[ ]</span>&nbsp;</td>"
+            "<td style=\"color:%2; vertical-align:top;\">%3</td></tr></table>")
+                              .arg(hexColor(m_palette.fgBright), hexColor(m_palette.fg), body));
+    } else if (action == QStringLiteral("codeblock")) {
+        const QString body = (selected.isEmpty() ? QStringLiteral("echo \"WAR NEVER CHANGES\"") : selected).toHtmlEscaped().replace(QChar('\n'), QStringLiteral("<br/>"));
+        cursor.insertHtml(QStringLiteral(
+            "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin-top:8px; margin-bottom:10px; border:1px solid %1; background-color:%2;\">"
+            "<tr><td style=\"background-color:%3; color:%4; padding:3px 8px; font-size:%5px; font-weight:bold; border-bottom:1px solid %1;\">[ SH ]</td></tr>"
+            "<tr><td style=\"padding:8px 10px; color:%6; font-family:monospace; font-size:%7px; white-space:pre;\">%8</td></tr></table>")
+                              .arg(hexColor(m_palette.border), hexColor(m_palette.codeBg),
+                                   hexColor(m_palette.surfaceBg), hexColor(m_palette.fgDim))
+                              .arg(qMax(10, m_fontSize - 2))
+                              .arg(hexColor(m_palette.fgBright))
+                              .arg(qMax(11, m_fontSize - 1))
+                              .arg(body));
+    } else if (action == QStringLiteral("rule")) {
+        cursor.insertHtml(QStringLiteral("<hr/>"));
+    } else if (action == QStringLiteral("link")) {
+        const QString label = (selected.isEmpty() ? QStringLiteral("link text") : selected).toHtmlEscaped();
+        cursor.insertHtml(QStringLiteral("<a href=\"https://example.com\" style=\"color:%1; text-decoration:underline;\">%2</a>")
+                              .arg(hexColor(m_palette.accent), label));
+    } else if (action == QStringLiteral("image")) {
+        const QString alt = selected.isEmpty() ? QStringLiteral("description") : selected;
+        cursor.insertText(QStringLiteral("![%1](image.png)").arg(alt));
+    } else if (action == QStringLiteral("table")) {
+        cursor.insertHtml(QStringLiteral(
+            "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"5\" style=\"margin-top:8px; margin-bottom:10px; border-collapse:collapse; border:1px solid %1;\">"
+            "<tr>"
+            "<th align=\"left\" style=\"background-color:%2; color:%3; border:1px solid %1; font-weight:bold; padding:5px 8px;\">Column A</th>"
+            "<th align=\"center\" style=\"background-color:%2; color:%3; border:1px solid %1; font-weight:bold; padding:5px 8px;\">Column B</th>"
+            "<th align=\"right\" style=\"background-color:%2; color:%3; border:1px solid %1; font-weight:bold; padding:5px 8px;\">Column C</th>"
+            "</tr>"
+            "<tr>"
+            "<td align=\"left\" style=\"border:1px solid %1; color:%4; padding:4px 8px;\">Alpha</td>"
+            "<td align=\"center\" style=\"border:1px solid %1; color:%4; padding:4px 8px;\">Bravo</td>"
+            "<td align=\"right\" style=\"border:1px solid %1; color:%4; padding:4px 8px;\">Charlie</td>"
+            "</tr></table>")
+                              .arg(hexColor(m_palette.border), hexColor(m_palette.surfaceBg),
+                                   hexColor(m_palette.fgBright), hexColor(m_palette.fg)));
+    } else if (action == QStringLiteral("footnote")) {
+        cursor.insertHtml(QStringLiteral("<sup style=\"color:%1; font-size:small;\">[1]</sup>")
+                              .arg(hexColor(m_palette.accent)));
+    } else {
+        return false;
+    }
+
+    updateTextFromPreviewDocument(quickTextDocument);
+    return true;
 }
 
 void Backend::attachHighlighter(QObject *quickTextDocument) {
