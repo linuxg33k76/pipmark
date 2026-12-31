@@ -63,18 +63,61 @@ Popup {
         { id: "selectall", label: qsTr("Select All"), shortcut: "Ctrl+A",       enabled: true }
     ]
 
-    function openAt(px, py, maxWidth, maxHeight) {
-        var menuW = contentItem.implicitWidth
-        var menuH = contentItem.implicitHeight
-        var clampedX = Math.max(8, Math.min(px, maxWidth - menuW - 8))
-        var clampedY = Math.max(8, Math.min(py, maxHeight - menuH - 8))
+    readonly property int totalActions: mdActions.length + editActions.length
+
+    function updateReadoutForIndex(idx) {
+        if (idx >= 0 && idx < mdActions.length) {
+            const m = mdActions[idx]
+            hoveredLabel = m.label.toUpperCase()
+            hoveredSyntax = m.syntax
+            hoveredShortcut = m.shortcut
+        } else if (idx >= mdActions.length && idx < totalActions) {
+            const e = editActions[idx - mdActions.length]
+            hoveredLabel = e.label.toUpperCase()
+            hoveredSyntax = ""
+            hoveredShortcut = e.shortcut
+        } else {
+            hoveredLabel = qsTr("SELECT MARKDOWN ACTION")
+            hoveredSyntax = ""
+            hoveredShortcut = ""
+        }
+    }
+
+    function moveFocus(delta) {
+        let next = focusIndex < 0 ? 0 : focusIndex + delta
+        if (next < 0)
+            next = totalActions - 1
+        else if (next >= totalActions)
+            next = 0
+        focusIndex = next
+        updateReadoutForIndex(focusIndex)
+    }
+
+    function activateFocused() {
+        if (focusIndex >= 0 && focusIndex < mdActions.length) {
+            const id = mdActions[focusIndex].id
+            root.close()
+            root.formatTriggered(id)
+        } else if (focusIndex >= mdActions.length && focusIndex < totalActions) {
+            const e = editActions[focusIndex - mdActions.length]
+            if (e.enabled) {
+                root.close()
+                root.editTriggered(e.id)
+            }
+        }
+    }
+
+    function openAt(px, py, maxWidth, maxHeight, selectFirst) {
+        const menuW = contentItem.implicitWidth
+        const menuH = contentItem.implicitHeight
+        const clampedX = Math.max(8, Math.min(px, maxWidth - menuW - 8))
+        const clampedY = Math.max(8, Math.min(py, maxHeight - menuH - 8))
         x = clampedX
         y = clampedY
-        hoveredLabel = qsTr("SELECT MARKDOWN ACTION")
-        hoveredSyntax = ""
-        hoveredShortcut = ""
-        focusIndex = -1
+        focusIndex = selectFirst ? 0 : -1
+        updateReadoutForIndex(focusIndex)
         open()
+        body.forceActiveFocus()
     }
 
     background: Rectangle {
@@ -86,10 +129,19 @@ Popup {
 
     contentItem: Item {
         id: body
+        focus: true
         implicitWidth: 288
         implicitHeight: layout.implicitHeight + 2
         LayoutMirroring.enabled: root.rightToLeft
         LayoutMirroring.childrenInherit: true
+
+        Keys.onLeftPressed: root.moveFocus(root.rightToLeft ? 1 : -1)
+        Keys.onRightPressed: root.moveFocus(root.rightToLeft ? -1 : 1)
+        Keys.onUpPressed: root.moveFocus(-6)
+        Keys.onDownPressed: root.moveFocus(6)
+        Keys.onReturnPressed: root.activateFocused()
+        Keys.onEnterPressed: root.activateFocused()
+        Keys.onSpacePressed: root.activateFocused()
 
         ColumnLayout {
             id: layout
@@ -193,7 +245,7 @@ Popup {
                                 required property string modelData
                                 objectName: "proofSuggestion_" + modelData
                                 text: modelData
-                                implicitHeight: 22
+                                implicitHeight: 24
                                 fgColor: root.themeColors.fgBright
                                 bgColor: root.themeColors.screenBg
                                 activeBg: root.themeColors.fg
@@ -220,7 +272,7 @@ Popup {
                         PipButton {
                             objectName: "contextAddToDictButton"
                             text: qsTr("+ DICTIONARY")
-                            implicitHeight: 22
+                            implicitHeight: 24
                             fgColor: root.themeColors.accent
                             bgColor: root.themeColors.screenBg
                             activeBg: root.themeColors.accent
@@ -239,7 +291,7 @@ Popup {
                         PipButton {
                             objectName: "contextIgnoreWordButton"
                             text: qsTr("IGNORE")
-                            implicitHeight: 22
+                            implicitHeight: 24
                             fgColor: root.themeColors.fg
                             bgColor: root.themeColors.screenBg
                             activeBg: root.themeColors.fg
@@ -281,7 +333,10 @@ Popup {
                         readonly property bool active: tileMouse.containsMouse || root.focusIndex === index
                         color: active ? root.themeColors.fg : root.themeColors.screenBg
                         border.color: active ? root.themeColors.fgBright : root.themeColors.border
-                        border.width: 1
+                        border.width: root.focusIndex === index ? 2 : 1
+
+                        Accessible.role: Accessible.Button
+                        Accessible.name: tile.modelData.label
 
                         MdIcon {
                             anchors.centerIn: parent
@@ -334,16 +389,21 @@ Popup {
                     model: root.editActions
                     delegate: Rectangle {
                         id: editTile
+                        required property int index
                         required property var modelData
                         objectName: "editAction_" + modelData.id
                         Layout.fillWidth: true
                         Layout.preferredHeight: 30
                         radius: Math.min(2, root.cornerRadius)
-                        readonly property bool active: editTile.modelData.enabled && editMouse.containsMouse
+                        readonly property int combinedIndex: root.mdActions.length + index
+                        readonly property bool active: editTile.modelData.enabled && (editMouse.containsMouse || root.focusIndex === combinedIndex)
                         color: active ? root.themeColors.accent : root.themeColors.codeBg
                         border.color: active ? root.themeColors.accent : root.themeColors.border
-                        border.width: 1
+                        border.width: root.focusIndex === combinedIndex ? 2 : 1
                         opacity: editTile.modelData.enabled ? 1.0 : 0.42
+
+                        Accessible.role: Accessible.Button
+                        Accessible.name: editTile.modelData.label
 
                         MdIcon {
                             anchors.centerIn: parent
@@ -361,9 +421,8 @@ Popup {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onEntered: {
-                                root.hoveredLabel = editTile.modelData.label.toUpperCase()
-                                root.hoveredSyntax = ""
-                                root.hoveredShortcut = editTile.modelData.shortcut
+                                root.focusIndex = editTile.combinedIndex
+                                root.updateReadoutForIndex(editTile.combinedIndex)
                             }
                             onClicked: {
                                 var actionId = editTile.modelData.id

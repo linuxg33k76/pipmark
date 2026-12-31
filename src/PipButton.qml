@@ -1,7 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 
-// Compact Pip-Boy terminal action button with optional custom vector icon.
+// Compact Pip-Boy terminal action button with optional custom vector icon,
+// keyboard Tab focus ring, pressed/disabled states, and accessible naming.
 Rectangle {
     id: root
     property string text: ""
@@ -16,17 +17,57 @@ Rectangle {
     property int fontSize: 11
     property string fontFamily: "monospace"
     property string toolTipText: ""
+    property string accessibleName: ""
 
     signal clicked()
 
-    readonly property bool hovered: area.containsMouse
-    readonly property bool inverted: active || hovered
-    implicitWidth: contentRow.implicitWidth + 14
+    activeFocusOnTab: enabled
+    Accessible.role: Accessible.Button
+    Accessible.name: root.accessibleName !== ""
+                     ? root.accessibleName
+                     : (root.text !== "" ? root.text : root.toolTipText)
+    Accessible.onPressAction: if (root.enabled) root.clicked()
+
+    readonly property bool hovered: enabled && area.containsMouse
+    readonly property bool pressed: enabled && area.pressed
+    readonly property bool inverted: active || hovered || pressed
+    implicitWidth: Math.max(24, contentRow.implicitWidth + 14)
     implicitHeight: 26
     radius: Math.min(2, cornerRadius)
     color: inverted ? activeBg : "transparent"
-    border.color: inverted ? activeBg : borderColor
-    border.width: 1
+    border.color: root.activeFocus ? activeBg : (inverted ? activeBg : borderColor)
+    border.width: root.activeFocus ? 2 : 1
+    opacity: enabled ? (pressed ? 0.85 : 1.0) : 0.42
+
+    // Outer focus ring keeps keyboard navigation unmistakably visible.
+    Rectangle {
+        visible: root.activeFocus
+        anchors.fill: parent
+        anchors.margins: -3
+        radius: Math.min(4, root.cornerRadius)
+        color: "transparent"
+        border.color: root.fgColor
+        border.width: 1
+    }
+
+    Keys.onSpacePressed: function(event) {
+        if (root.enabled) {
+            event.accepted = true
+            root.clicked()
+        }
+    }
+    Keys.onReturnPressed: function(event) {
+        if (root.enabled) {
+            event.accepted = true
+            root.clicked()
+        }
+    }
+    Keys.onEnterPressed: function(event) {
+        if (root.enabled) {
+            event.accepted = true
+            root.clicked()
+        }
+    }
 
     Row {
         id: contentRow
@@ -58,8 +99,9 @@ Rectangle {
     MouseArea {
         id: area
         anchors.fill: parent
+        enabled: root.enabled
         hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
+        cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: root.clicked()
     }
 

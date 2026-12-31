@@ -104,6 +104,8 @@ Popup {
                         TextInput {
                             id: wordInput
                             objectName: "dictionaryWordInput"
+                            Accessible.role: Accessible.EditableText
+                            Accessible.name: qsTr("Word to add to user dictionary")
                             anchors.fill: parent
                             anchors.leftMargin: 8
                             anchors.rightMargin: 8
@@ -178,7 +180,7 @@ Popup {
                         delegate: Rectangle {
                             required property string modelData
                             width: wordList.width - 10
-                            height: 28
+                            height: 32
                             color: rowMouse.containsMouse ? root.themeColors.surfaceBg : root.themeColors.screenBg
                             border.color: rowMouse.containsMouse ? root.themeColors.borderBright : root.themeColors.border
                             border.width: 1
@@ -207,8 +209,9 @@ Popup {
                                 PipButton {
                                     objectName: "dictRemove_" + modelData
                                     text: "×"
-                                    implicitHeight: 20
+                                    implicitHeight: 24
                                     implicitWidth: 24
+                                    accessibleName: qsTr("Remove %1").arg(modelData)
                                     fgColor: root.themeColors.accent
                                     bgColor: root.themeColors.screenBg
                                     activeBg: root.themeColors.accent

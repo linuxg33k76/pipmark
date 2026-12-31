@@ -195,6 +195,8 @@ Popup {
                         TextInput {
                             id: delayInput
                             objectName: "autosaveDelayInput"
+                            Accessible.role: Accessible.EditableText
+                            Accessible.name: qsTr("Autosave delay in seconds")
                             anchors.fill: parent
                             horizontalAlignment: TextInput.AlignHCenter
                             verticalAlignment: TextInput.AlignVCenter
@@ -497,6 +499,8 @@ Popup {
                         TextInput {
                             id: scrollSpeedInput
                             objectName: "scrollSpeedInput"
+                            Accessible.role: Accessible.EditableText
+                            Accessible.name: qsTr("Scroll speed multiplier")
                             anchors.fill: parent
                             horizontalAlignment: TextInput.AlignHCenter
                             verticalAlignment: TextInput.AlignVCenter

@@ -1034,6 +1034,67 @@ private slots:
 
         QCoreApplication::removeTranslator(&translator);
     }
+
+    void accessibilityTargetsAndIconMenuKeyboardNavigationWork() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        auto *proof = new Proofreader(dir.filePath("dict.txt"));
+        Backend backend(&theme, nullptr, false, nullptr, proof);
+        proof->setParent(&backend);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // Interactive targets meet >= 24x24px minimum.
+        auto *mdBadge = item(window->contentItem(), "mdToolkitButton");
+        auto *palBtn = item(window->contentItem(), "paletteButton");
+        QVERIFY(mdBadge && mdBadge->width() >= 24.0 && mdBadge->height() >= 24.0);
+        QVERIFY(palBtn && palBtn->width() >= 24.0 && palBtn->height() >= 24.0);
+
+        // Open Markdown Icon Menu with Ctrl+Shift+M and navigate strictly by keyboard:
+        // H1 (0) -> Right x3 -> Bold (3) -> Return inserts **bold text**.
+        backend.newDocument();
+        QTRY_COMPARE(backend.text(), QString(""));
+        auto *editor = item(window->contentItem(), "markdownEditor");
+        QVERIFY(editor);
+        editor->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+        auto *menu = window->findChild<QObject *>("markdownIconMenu");
+        QVERIFY(menu);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(menu->property("focusIndex").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Right);
+        QTest::keyClick(window, Qt::Key_Right);
+        QTest::keyClick(window, Qt::Key_Right);
+        QCOMPARE(menu->property("focusIndex").toInt(), 3);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QTRY_COMPARE(backend.text(), QString("**bold text**"));
+
+        // Dictionary remove button meets >= 24x24px target size.
+        QVERIFY(backend.addWordToDictionary("VaultTec"));
+        QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+        auto *dictDialog = window->findChild<QObject *>("dictionaryDialog");
+        QTRY_VERIFY(dictDialog->property("opened").toBool());
+        auto *dictContent = dictDialog->property("contentItem").value<QQuickItem *>();
+        auto *rmBtn = item(dictContent, "dictRemove_VaultTec");
+        QVERIFY(rmBtn && rmBtn->width() >= 24.0 && rmBtn->height() >= 24.0);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!dictDialog->property("visible").toBool());
+
+        QCoreApplication::removeTranslator(&translator);
+    }
 };
 
 QTEST_MAIN(PipMarkTests)

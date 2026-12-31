@@ -34,7 +34,7 @@ Rectangle {
         // Drawer header bar.
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 30
+            Layout.preferredHeight: 32
             color: root.themeColors.surfaceBg
 
             Rectangle {
@@ -79,7 +79,7 @@ Rectangle {
 
                 PipButton {
                     text: qsTr("DICT (%1)").arg(backend.userDictionaryCount)
-                    implicitHeight: 20
+                    implicitHeight: 24
                     fgColor: root.themeColors.fg
                     bgColor: root.themeColors.screenBg
                     activeBg: root.themeColors.fg
@@ -93,7 +93,7 @@ Rectangle {
 
                 PipButton {
                     text: qsTr("RECHECK")
-                    implicitHeight: 20
+                    implicitHeight: 24
                     fgColor: root.themeColors.fg
                     bgColor: root.themeColors.screenBg
                     activeBg: root.themeColors.fg
@@ -107,8 +107,9 @@ Rectangle {
 
                 PipButton {
                     text: "×"
-                    implicitHeight: 20
+                    implicitHeight: 24
                     implicitWidth: 24
+                    accessibleName: qsTr("Close proofread panel")
                     fgColor: root.themeColors.fgDim
                     bgColor: root.themeColors.screenBg
                     activeBg: root.themeColors.accent
@@ -155,10 +156,13 @@ Rectangle {
                         ? root.themeColors.error
                         : root.themeColors.warning
                     width: issueList.width - 10
-                    height: 32
+                    height: 36
                     color: rowHover.containsMouse ? root.themeColors.surfaceBg : root.themeColors.screenBg
                     border.color: rowHover.containsMouse ? root.themeColors.borderBright : root.themeColors.border
                     border.width: 1
+
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: issueRow.modelData.message
 
                     MouseArea {
                         id: rowHover
@@ -218,7 +222,7 @@ Rectangle {
                                 delegate: PipButton {
                                     required property string modelData
                                     text: modelData
-                                    implicitHeight: 20
+                                    implicitHeight: 24
                                     fgColor: root.themeColors.fgBright
                                     bgColor: root.themeColors.codeBg
                                     activeBg: root.themeColors.fg
@@ -239,7 +243,7 @@ Rectangle {
                         PipButton {
                             visible: issueRow.isSpell
                             text: qsTr("+ DICT")
-                            implicitHeight: 20
+                            implicitHeight: 24
                             fgColor: root.themeColors.accent
                             bgColor: root.themeColors.screenBg
                             activeBg: root.themeColors.accent
@@ -255,7 +259,7 @@ Rectangle {
                         PipButton {
                             visible: issueRow.isSpell
                             text: qsTr("IGN")
-                            implicitHeight: 20
+                            implicitHeight: 24
                             fgColor: root.themeColors.fgDim
                             bgColor: root.themeColors.screenBg
                             activeBg: root.themeColors.fg

@@ -99,7 +99,7 @@ ApplicationWindow {
         const rect = editor.positionToRectangle(editor.cursorPosition)
         const pt = editor.mapToItem(win.contentItem, rect.x, rect.y + rect.height + 4)
         contextMenu.activeIssue = backend.proofIssueAt(editor.cursorPosition)
-        contextMenu.openAt(pt.x, pt.y, win.width, win.height)
+        contextMenu.openAt(pt.x, pt.y, win.width, win.height, true)
     }
 
     function requestGuardedAction(actionName) {
@@ -417,6 +417,9 @@ ApplicationWindow {
                                     Layout.preferredWidth: tabLabel.implicitWidth + 28
                                     Layout.preferredHeight: 34
 
+                                    Accessible.role: Accessible.PageTab
+                                    Accessible.name: tabItem.modelData.label
+
                                     Rectangle {
                                         anchors.fill: parent
                                         anchors.bottomMargin: tabItem.selected ? 0 : 2
@@ -590,6 +593,8 @@ ApplicationWindow {
                             TextInput {
                                 id: findInput
                                 objectName: "findInput"
+                                Accessible.role: Accessible.EditableText
+                                Accessible.name: qsTr("Find in document")
                                 anchors.fill: parent
                                 anchors.leftMargin: 8
                                 anchors.rightMargin: 8
@@ -708,7 +713,7 @@ ApplicationWindow {
                             // Pane sub-header.
                             Rectangle {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 24
+                                Layout.preferredHeight: 28
                                 color: p.codeBg
 
                                 Rectangle {
@@ -746,16 +751,20 @@ ApplicationWindow {
 
                                     MouseArea {
                                         id: toolkitHintMouse
-                                        Layout.preferredWidth: toolkitBadge.implicitWidth
-                                        Layout.preferredHeight: 18
+                                        objectName: "mdToolkitButton"
+                                        Layout.preferredWidth: Math.max(24, toolkitBadge.implicitWidth)
+                                        Layout.preferredHeight: 24
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: win.openContextMenuAtCursor()
 
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: qsTr("Open Markdown icon menu")
+
                                         Rectangle {
                                             id: toolkitBadge
-                                            implicitWidth: badgeText.implicitWidth + 10
-                                            implicitHeight: 18
+                                            implicitWidth: badgeText.implicitWidth + 12
+                                            implicitHeight: 24
                                             anchors.centerIn: parent
                                             color: toolkitHintMouse.containsMouse ? p.fg : "transparent"
                                             border.color: p.border
@@ -902,6 +911,8 @@ ApplicationWindow {
                                     TextEdit {
                                         id: editor
                                         objectName: "markdownEditor"
+                                        Accessible.role: Accessible.EditableText
+                                        Accessible.name: qsTr("Markdown source editor")
                                         width: editorFlick.width - 12
                                         height: Math.max(editorFlick.height, paintedHeight + 48)
                                         leftPadding: 14
@@ -1105,7 +1116,7 @@ ApplicationWindow {
                             // Preview sub-header.
                             Rectangle {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 24
+                                Layout.preferredHeight: 28
                                 color: p.codeBg
 
                                 Rectangle {
@@ -1184,6 +1195,8 @@ ApplicationWindow {
                                 TextEdit {
                                     id: previewText
                                     objectName: "previewPaneText"
+                                    Accessible.role: Accessible.Document
+                                    Accessible.name: qsTr("Rendered Markdown preview")
                                     width: previewFlick.width - 12
                                     readOnly: true
                                     selectByMouse: true
@@ -1255,7 +1268,7 @@ ApplicationWindow {
                 // === BOTTOM PIP-BOY STATUS FOOTER ===
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 28
+                    Layout.preferredHeight: 32
                     color: p.surfaceBg
 
                     Rectangle {
@@ -1326,23 +1339,34 @@ ApplicationWindow {
                         RowLayout {
                             spacing: 6
 
-                            Text {
-                                objectName: "proofFooterLabel"
-                                text: (!backend.spellCheckEnabled && !backend.grammarCheckEnabled)
-                                      ? qsTr("PROOF:OFF")
-                                      : (backend.proofIssueCount > 0
-                                         ? qsTr("PROOF:%1").arg(backend.proofIssueCount)
-                                         : qsTr("PROOF:OK"))
-                                color: (!backend.spellCheckEnabled && !backend.grammarCheckEnabled)
-                                       ? p.fgDim
-                                       : (backend.proofIssueCount > 0 ? p.accent : p.fgBright)
-                                font.family: win.monoFont
-                                font.pixelSize: 10
-                                font.bold: true
+                            Rectangle {
+                                Layout.preferredWidth: proofFooterText.implicitWidth + 8
+                                Layout.preferredHeight: 24
+                                color: proofFooterMouse.containsMouse ? p.codeBg : "transparent"
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Toggle proofread panel")
+
+                                Text {
+                                    id: proofFooterText
+                                    objectName: "proofFooterLabel"
+                                    anchors.centerIn: parent
+                                    text: (!backend.spellCheckEnabled && !backend.grammarCheckEnabled)
+                                          ? qsTr("PROOF:OFF")
+                                          : (backend.proofIssueCount > 0
+                                             ? qsTr("PROOF:%1").arg(backend.proofIssueCount)
+                                             : qsTr("PROOF:OK"))
+                                    color: (!backend.spellCheckEnabled && !backend.grammarCheckEnabled)
+                                           ? p.fgDim
+                                           : (backend.proofIssueCount > 0 ? p.warning : p.success)
+                                    font.family: win.monoFont
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
 
                                 MouseArea {
+                                    id: proofFooterMouse
                                     anchors.fill: parent
-                                    anchors.margins: -3
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: win.proofPanelOpen = !win.proofPanelOpen
                                 }
@@ -1350,19 +1374,30 @@ ApplicationWindow {
 
                             Text { text: "|"; color: p.border; font.family: win.monoFont; font.pixelSize: 10 }
 
-                            Text {
-                                objectName: "autosaveFooterLabel"
-                                text: backend.autosaveEnabled
-                                      ? qsTr("AUTO:%1S").arg(backend.autosaveDelaySeconds)
-                                      : qsTr("AUTO:OFF")
-                                color: backend.autosaveEnabled ? p.fgBright : p.fgDim
-                                font.family: win.monoFont
-                                font.pixelSize: 10
-                                font.bold: true
+                            Rectangle {
+                                Layout.preferredWidth: autoFooterText.implicitWidth + 8
+                                Layout.preferredHeight: 24
+                                color: autoFooterMouse.containsMouse ? p.codeBg : "transparent"
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Open autosave settings")
+
+                                Text {
+                                    id: autoFooterText
+                                    objectName: "autosaveFooterLabel"
+                                    anchors.centerIn: parent
+                                    text: backend.autosaveEnabled
+                                          ? qsTr("AUTO:%1S").arg(backend.autosaveDelaySeconds)
+                                          : qsTr("AUTO:OFF")
+                                    color: backend.autosaveEnabled ? p.fgBright : p.fgDim
+                                    font.family: win.monoFont
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
 
                                 MouseArea {
+                                    id: autoFooterMouse
                                     anchors.fill: parent
-                                    anchors.margins: -3
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: settingsDialog.open()
                                 }
@@ -1370,16 +1405,27 @@ ApplicationWindow {
 
                             Text { text: "|"; color: p.border; font.family: win.monoFont; font.pixelSize: 10 }
 
-                            Text {
-                                text: qsTr("SYNC")
-                                color: backend.scrollSyncEnabled ? p.fgBright : p.fgDim
-                                font.family: win.monoFont
-                                font.pixelSize: 10
-                                font.bold: true
+                            Rectangle {
+                                Layout.preferredWidth: syncFooterText.implicitWidth + 8
+                                Layout.preferredHeight: 24
+                                color: syncFooterMouse.containsMouse ? p.codeBg : "transparent"
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Toggle scroll sync")
+
+                                Text {
+                                    id: syncFooterText
+                                    anchors.centerIn: parent
+                                    text: qsTr("SYNC")
+                                    color: backend.scrollSyncEnabled ? p.fgBright : p.fgDim
+                                    font.family: win.monoFont
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
 
                                 MouseArea {
+                                    id: syncFooterMouse
                                     anchors.fill: parent
-                                    anchors.margins: -3
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: backend.scrollSyncEnabled = !backend.scrollSyncEnabled
                                 }
@@ -1387,16 +1433,27 @@ ApplicationWindow {
 
                             Text { text: "|"; color: p.border; font.family: win.monoFont; font.pixelSize: 10 }
 
-                            Text {
-                                text: backend.scanlinesEnabled ? qsTr("CRT:ON") : qsTr("CRT:OFF")
-                                color: backend.scanlinesEnabled ? p.fgBright : p.fgDim
-                                font.family: win.monoFont
-                                font.pixelSize: 10
-                                font.bold: true
+                            Rectangle {
+                                Layout.preferredWidth: crtFooterText.implicitWidth + 8
+                                Layout.preferredHeight: 24
+                                color: crtFooterMouse.containsMouse ? p.codeBg : "transparent"
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Toggle CRT scanlines")
+
+                                Text {
+                                    id: crtFooterText
+                                    anchors.centerIn: parent
+                                    text: backend.scanlinesEnabled ? qsTr("CRT:ON") : qsTr("CRT:OFF")
+                                    color: backend.scanlinesEnabled ? p.fgBright : p.fgDim
+                                    font.family: win.monoFont
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
 
                                 MouseArea {
+                                    id: crtFooterMouse
                                     anchors.fill: parent
-                                    anchors.margins: -3
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: backend.scanlinesEnabled = !backend.scanlinesEnabled
                                 }
@@ -1404,16 +1461,27 @@ ApplicationWindow {
 
                             Text { text: "|"; color: p.border; font.family: win.monoFont; font.pixelSize: 10 }
 
-                            Text {
-                                text: "%1PX".arg(backend.fontSize)
-                                color: p.fg
-                                font.family: win.monoFont
-                                font.pixelSize: 10
-                                font.bold: true
+                            Rectangle {
+                                Layout.preferredWidth: zoomFooterText.implicitWidth + 8
+                                Layout.preferredHeight: 24
+                                color: zoomFooterMouse.containsMouse ? p.codeBg : "transparent"
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Reset text size")
+
+                                Text {
+                                    id: zoomFooterText
+                                    anchors.centerIn: parent
+                                    text: "%1PX".arg(backend.fontSize)
+                                    color: p.fg
+                                    font.family: win.monoFont
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
 
                                 MouseArea {
+                                    id: zoomFooterMouse
                                     anchors.fill: parent
-                                    anchors.margins: -3
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: backend.zoomReset()
                                 }
@@ -1423,11 +1491,13 @@ ApplicationWindow {
 
                             Rectangle {
                                 objectName: "paletteButton"
-                                implicitWidth: palText.implicitWidth + 12
-                                implicitHeight: 18
+                                implicitWidth: Math.max(24, palText.implicitWidth + 14)
+                                implicitHeight: 24
                                 color: palMouse.containsMouse ? p.fg : p.codeBg
                                 border.color: p.borderBright
                                 border.width: 1
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Cycle phosphor palette")
 
                                 Text {
                                     id: palText
