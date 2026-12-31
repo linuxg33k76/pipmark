@@ -142,8 +142,8 @@ Popup {
 
                 readonly property bool isSpell: Boolean(root.activeIssue && root.activeIssue.kind === "spelling")
                 readonly property color badgeColor: isSpell
-                    ? (root.themeColors.light ? "#D62828" : "#FF5C5C")
-                    : root.themeColors.accent
+                    ? root.themeColors.error
+                    : root.themeColors.warning
 
                 Rectangle {
                     anchors.bottom: parent.bottom

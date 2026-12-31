@@ -43,10 +43,8 @@ void MarkdownHighlighter::applyProofUnderlines(int blockPosition, int blockLengt
     if (m_proofIssues.isEmpty() || blockLength <= 0)
         return;
     const int blockEnd = blockPosition + blockLength;
-    const QColor spellColor = m_palette.light ? QColor(QStringLiteral("#D62828"))
-                                              : QColor(QStringLiteral("#FF5C5C"));
-    const QColor grammarColor = m_palette.light ? QColor(QStringLiteral("#0077B6"))
-                                                : m_palette.accent;
+    const QColor spellColor = m_palette.error;
+    const QColor grammarColor = m_palette.warning;
     for (const ProofIssue &issue : m_proofIssues) {
         if (issue.end <= blockPosition || issue.start >= blockEnd)
             continue;

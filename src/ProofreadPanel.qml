@@ -152,8 +152,8 @@ Rectangle {
                     required property var modelData
                     readonly property bool isSpell: modelData.kind === "spelling"
                     readonly property color tagColor: isSpell
-                        ? (root.themeColors.light ? "#D62828" : "#FF5C5C")
-                        : root.themeColors.accent
+                        ? root.themeColors.error
+                        : root.themeColors.warning
                     width: issueList.width - 10
                     height: 32
                     color: rowHover.containsMouse ? root.themeColors.surfaceBg : root.themeColors.screenBg

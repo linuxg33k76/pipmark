@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QFile>
+#include <cmath>
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -318,8 +319,52 @@ private slots:
         backend.cyclePalette();
         QCOMPARE(backend.paletteId(), QString("amber"));
         backend.setPaletteId("omarchy");
-        QCOMPARE(backend.paletteMap().value("screenBg").value<QColor>(), QColor("#fafafa"));
-        QCOMPARE(backend.paletteMap().value("accent").value<QColor>(), QColor("#112233"));
+        const QVariantMap map = backend.paletteMap();
+        QCOMPARE(map.value("screenBg").value<QColor>(), QColor("#fafafa"));
+        QCOMPARE(map.value("accent").value<QColor>(), QColor("#112233"));
+        QVERIFY(map.value("error").value<QColor>().isValid());
+        QVERIFY(map.value("onError").value<QColor>().isValid());
+        QVERIFY(map.value("warning").value<QColor>().isValid());
+        QVERIFY(map.value("success").value<QColor>().isValid());
+    }
+
+    void builtinPalettesMeetWcagAaContrast() {
+        auto relLum = [](const QColor &c) {
+            auto ch = [](double v) {
+                return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * ch(c.redF()) + 0.7152 * ch(c.greenF()) + 0.0722 * ch(c.blueF());
+        };
+        auto contrast = [&](const QColor &a, const QColor &b) {
+            const double la = relLum(a);
+            const double lb = relLum(b);
+            return (qMax(la, lb) + 0.05) / (qMin(la, lb) + 0.05);
+        };
+
+        for (const QString &id : QStringList{"green", "amber", "blue", "white"}) {
+            const PipPalette p = Backend::paletteForId(id, nullptr);
+            auto check = [&](const char *label, const QColor &fg, const QColor &bg, double minRatio) {
+                const double ratio = contrast(fg, bg);
+                QVERIFY2(ratio >= minRatio,
+                         qPrintable(QString("%1 %2: %3 < %4").arg(id, label).arg(ratio, 0, 'f', 2).arg(minRatio)));
+            };
+            check("fg/screenBg", p.fg, p.screenBg, 4.5);
+            check("fg/surfaceBg", p.fg, p.surfaceBg, 4.5);
+            check("fgBright/screenBg", p.fgBright, p.screenBg, 4.5);
+            check("fgDim/screenBg", p.fgDim, p.screenBg, 4.5);
+            check("fgDim/surfaceBg", p.fgDim, p.surfaceBg, 4.5);
+            check("fgDim/codeBg", p.fgDim, p.codeBg, 4.5);
+            check("accent/screenBg", p.accent, p.screenBg, 4.5);
+            check("accentFg/accent", p.accentFg, p.accent, 4.5);
+            check("error/screenBg", p.error, p.screenBg, 4.5);
+            check("error/surfaceBg", p.error, p.surfaceBg, 4.5);
+            check("onError/error", p.onError, p.error, 4.5);
+            check("warning/screenBg", p.warning, p.screenBg, 4.5);
+            check("success/screenBg", p.success, p.screenBg, 4.5);
+            check("border/screenBg", p.border, p.screenBg, 3.0);
+            check("border/surfaceBg", p.border, p.surfaceBg, 3.0);
+            check("borderBright/screenBg", p.borderBright, p.screenBg, 3.0);
+        }
     }
 
     void themeFallsBack() {

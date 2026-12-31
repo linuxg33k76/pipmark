@@ -16,8 +16,12 @@ struct PipPalette {
     QColor border;        // Phosphor hairlines and boxes
     QColor borderBright;  // Focused / active border
     QColor selectionBg;   // Selection & active row fill
-    QColor accent;        // Warning / links / highlights (amber on green CRT)
+    QColor accent;        // Links / highlights / active controls
     QColor accentFg;      // Readable text on accent fill
+    QColor error;         // Errors and spelling indicators
+    QColor onError;       // Readable text on error fill
+    QColor warning;       // Warnings and grammar indicators
+    QColor success;       // Positive confirmations
     QColor codeBg;        // Inline and fenced code background
     bool light = false;
 };

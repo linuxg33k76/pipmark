@@ -27,12 +27,16 @@ PipPalette makeGreenPalette() {
     p.bezelBg = QColor(QStringLiteral("#0C120E"));
     p.fg = QColor(QStringLiteral("#18F246"));
     p.fgBright = QColor(QStringLiteral("#85FF9D"));
-    p.fgDim = QColor(QStringLiteral("#0E8C2A"));
-    p.border = QColor(QStringLiteral("#146E26"));
+    p.fgDim = QColor(QStringLiteral("#14A834"));
+    p.border = QColor(QStringLiteral("#197A2E"));
     p.borderBright = QColor(QStringLiteral("#1EFF52"));
     p.selectionBg = QColor(QStringLiteral("#165924"));
     p.accent = QColor(QStringLiteral("#FFC145"));
     p.accentFg = QColor(QStringLiteral("#09110A"));
+    p.error = QColor(QStringLiteral("#FF6B6B"));
+    p.onError = QColor(QStringLiteral("#140404"));
+    p.warning = QColor(QStringLiteral("#FFC145"));
+    p.success = QColor(QStringLiteral("#18F246"));
     p.codeBg = QColor(QStringLiteral("#06190B"));
     p.light = false;
     return p;
@@ -47,12 +51,16 @@ PipPalette makeAmberPalette() {
     p.bezelBg = QColor(QStringLiteral("#14100B"));
     p.fg = QColor(QStringLiteral("#FFB642"));
     p.fgBright = QColor(QStringLiteral("#FFE09E"));
-    p.fgDim = QColor(QStringLiteral("#9E6819"));
-    p.border = QColor(QStringLiteral("#704710"));
+    p.fgDim = QColor(QStringLiteral("#C2801E"));
+    p.border = QColor(QStringLiteral("#8F5A14"));
     p.borderBright = QColor(QStringLiteral("#FFC461"));
     p.selectionBg = QColor(QStringLiteral("#57360A"));
     p.accent = QColor(QStringLiteral("#6BF298"));
     p.accentFg = QColor(QStringLiteral("#110A02"));
+    p.error = QColor(QStringLiteral("#FF6E6E"));
+    p.onError = QColor(QStringLiteral("#140404"));
+    p.warning = QColor(QStringLiteral("#FFD166"));
+    p.success = QColor(QStringLiteral("#6BF298"));
     p.codeBg = QColor(QStringLiteral("#1A1004"));
     p.light = false;
     return p;
@@ -67,12 +75,16 @@ PipPalette makeBluePalette() {
     p.bezelBg = QColor(QStringLiteral("#0A1014"));
     p.fg = QColor(QStringLiteral("#4AD4FF"));
     p.fgBright = QColor(QStringLiteral("#B5EDFF"));
-    p.fgDim = QColor(QStringLiteral("#227A96"));
-    p.border = QColor(QStringLiteral("#165A70"));
+    p.fgDim = QColor(QStringLiteral("#339BB8"));
+    p.border = QColor(QStringLiteral("#22758F"));
     p.borderBright = QColor(QStringLiteral("#66DCFF"));
     p.selectionBg = QColor(QStringLiteral("#0F4659"));
     p.accent = QColor(QStringLiteral("#FFD166"));
     p.accentFg = QColor(QStringLiteral("#030D14"));
+    p.error = QColor(QStringLiteral("#FF6E6E"));
+    p.onError = QColor(QStringLiteral("#140404"));
+    p.warning = QColor(QStringLiteral("#FFD166"));
+    p.success = QColor(QStringLiteral("#5CE6A0"));
     p.codeBg = QColor(QStringLiteral("#051520"));
     p.light = false;
     return p;
@@ -87,12 +99,16 @@ PipPalette makeWhitePalette() {
     p.bezelBg = QColor(QStringLiteral("#0F1210"));
     p.fg = QColor(QStringLiteral("#DCEEE0"));
     p.fgBright = QColor(QStringLiteral("#FFFFFF"));
-    p.fgDim = QColor(QStringLiteral("#7D9483"));
-    p.border = QColor(QStringLiteral("#46594B"));
+    p.fgDim = QColor(QStringLiteral("#8CA391"));
+    p.border = QColor(QStringLiteral("#586E5D"));
     p.borderBright = QColor(QStringLiteral("#CBE3D0"));
     p.selectionBg = QColor(QStringLiteral("#304235"));
     p.accent = QColor(QStringLiteral("#FFB642"));
     p.accentFg = QColor(QStringLiteral("#0A0D0B"));
+    p.error = QColor(QStringLiteral("#FF7575"));
+    p.onError = QColor(QStringLiteral("#140404"));
+    p.warning = QColor(QStringLiteral("#FFB642"));
+    p.success = QColor(QStringLiteral("#73E69A"));
     p.codeBg = QColor(QStringLiteral("#101512"));
     p.light = false;
     return p;
@@ -112,9 +128,16 @@ PipPalette makeOmarchyPalette(const Theme *theme) {
     p.surfaceBg = p.light ? p.screenBg.darker(106) : p.screenBg.lighter(135);
     p.bezelBg = p.light ? p.screenBg.darker(114) : p.screenBg.darker(135);
     p.fgBright = p.light ? p.fg.darker(130) : p.fg.lighter(120);
-    p.fgDim = p.light ? p.fg.lighter(180) : p.fg.darker(160);
-    p.border = p.light ? p.fg.lighter(240) : p.fg.darker(260);
+    p.fgDim = p.light ? p.fg.lighter(145) : p.fg.darker(135);
+    p.border = p.light ? p.fg.lighter(185) : p.fg.darker(190);
     p.borderBright = p.accent;
+    const QColor themeRed = theme->colors().value(QStringLiteral("red")).value<QColor>();
+    const QColor themeYellow = theme->colors().value(QStringLiteral("yellow")).value<QColor>();
+    const QColor themeGreen = theme->colors().value(QStringLiteral("green")).value<QColor>();
+    p.error = themeRed.isValid() ? themeRed : QColor(p.light ? QStringLiteral("#C92A2A") : QStringLiteral("#FF6B6B"));
+    p.onError = p.error.lightnessF() > 0.55 ? QColor(QStringLiteral("#140404")) : QColor(QStringLiteral("#FFFFFF"));
+    p.warning = themeYellow.isValid() ? themeYellow : QColor(p.light ? QStringLiteral("#0B7285") : p.accent.name());
+    p.success = themeGreen.isValid() ? themeGreen : QColor(p.light ? QStringLiteral("#2B8A3E") : QStringLiteral("#5CE6A0"));
     const QColor sel = theme->colors().value(QStringLiteral("selection")).value<QColor>();
     p.selectionBg = sel.isValid() ? sel : (p.light ? p.accent.lighter(165) : p.accent.darker(280));
     p.codeBg = p.light ? p.screenBg.darker(108) : p.screenBg.lighter(122);
@@ -339,6 +362,10 @@ QVariantMap Backend::paletteMap() const {
         {QStringLiteral("selectionBg"), m_palette.selectionBg},
         {QStringLiteral("accent"), m_palette.accent},
         {QStringLiteral("accentFg"), m_palette.accentFg},
+        {QStringLiteral("error"), m_palette.error},
+        {QStringLiteral("onError"), m_palette.onError},
+        {QStringLiteral("warning"), m_palette.warning},
+        {QStringLiteral("success"), m_palette.success},
         {QStringLiteral("codeBg"), m_palette.codeBg},
         {QStringLiteral("light"), m_palette.light},
     };

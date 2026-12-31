@@ -5,7 +5,6 @@ import QtQuick
 Item {
     id: root
     property bool active: true
-    property color tintColor: "#000000"
     property bool lightMode: false
 
     visible: active

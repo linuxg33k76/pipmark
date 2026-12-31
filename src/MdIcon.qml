@@ -6,7 +6,7 @@ import QtQuick
 Item {
     id: root
     property string iconName: "bold"
-    property color color: "#18f246"
+    required property color color
     property real strokeWidth: 1.75
 
     implicitWidth: 20

@@ -7,11 +7,11 @@ Rectangle {
     property string text: ""
     property string iconName: ""
     property bool active: false
-    property color fgColor: "#18f246"
-    property color bgColor: "#041007"
-    property color activeBg: "#18f246"
-    property color activeFg: "#041007"
-    property color borderColor: "#146e26"
+    property color fgColor: "transparent"
+    property color bgColor: "transparent"
+    property color activeBg: "transparent"
+    property color activeFg: "transparent"
+    property color borderColor: "transparent"
     property int cornerRadius: 0
     property int fontSize: 11
     property string fontFamily: "monospace"

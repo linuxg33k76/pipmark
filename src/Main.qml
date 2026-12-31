@@ -1275,7 +1275,7 @@ ApplicationWindow {
                         Text {
                             visible: backend.statusMessage !== ""
                             text: backend.statusMessage
-                            color: backend.statusIsError ? p.accent : p.fgBright
+                            color: backend.statusIsError ? p.error : p.success
                             font.family: win.monoFont
                             font.pixelSize: 10
                             font.bold: true
