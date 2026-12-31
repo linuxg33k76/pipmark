@@ -13,6 +13,7 @@ A Fallout Pip-Boy styled Markdown text editor with a live split view and a right
 - **Autosave & Settings**: Automatic debounced saving for open files with a customizable delay in seconds (defaults to 5s), plus adjustable scroll speed (`0.5x–5.0x`, default `1.5x`), configurable in System Settings (`Ctrl+,`) or from the `AUTO:5S` footer toggle.
 - **Spell Check, Grammar Check & User Dictionary**: Markdown-aware proofreading (skips code blocks, inline code, URLs, and link targets) using async Hunspell spell checking plus instant grammar rules (repeated words, `a`/`an` mismatch, sentence capitalization, lowercase `i`, spacing/punctuation, and common confusion pairs). Right-click flagged words for quick-fix suggestions, **Ignore**, or **+ Dictionary**; inspect everything in the Proofread Panel (`Ctrl+Shift+G`) and manage saved custom words in the User Dictionary (`Ctrl+Shift+D`).
 - **Safe File Handling & Default Save Folder**: Native `xdg-desktop-portal` Open/Save dialogs defaulting to `~/PipMark3000` (user-definable via path input or folder browser in System Settings `Ctrl+,`), atomic saves via `QSaveFile`, raw-text preservation, and unsaved-changes confirmation.
+- **Folder Workspace Left Nav & Git Sync**: Open any folder (`Ctrl+Shift+O`) into a collapsible, resizable left navigation tree (`Ctrl+Shift+E`) that hides dotfiles, flags nested git repositories (such as `~/Journals/private-journal-2027`), and provides async **Git Pull** (`--ff-only`) and **Git Push** (with a commit-message dialog when uncommitted changes exist).
 - **Find Bar**: Case-sensitive/insensitive search with live match count and next/previous wrapping.
 - **Localized**: Follows the Omarchy language live (English and Danish included, RTL mirroring supported).
 
@@ -24,6 +25,8 @@ A Fallout Pip-Boy styled Markdown text editor with a live split view and a right
 | `Ctrl+Shift+M` | Open Markdown icon menu at cursor |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Edit / Split / Preview view |
 | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` | New / Open / Save file |
+| `Ctrl+Shift+O` | Open folder in left nav |
+| `Ctrl+Shift+E` | Toggle (collapse/expand) left nav drawer |
 | `Ctrl+Shift+S` | Save file as… |
 | `Ctrl+F` (`F3` / `Shift+F3`) | Find in document (next / previous) |
 | `Ctrl+B` / `Ctrl+I` | Bold / Italic selection |

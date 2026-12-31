@@ -22,6 +22,7 @@
 
 #include "backend.h"
 #include "filepicker.h"
+#include "foldermanager.h"
 #include "markdownrenderer.h"
 #include "proofreader.h"
 #include "theme.h"
@@ -1426,6 +1427,160 @@ private slots:
         QTRY_COMPARE(uiBackend.defaultSaveDir(), QDir::home().filePath("PipMark3000"));
         QCOMPARE(dirInput->property("text").toString(), QString("~/PipMark3000"));
 
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void folderManagerTreeAndGitPullPushWork() {
+        // Test status parser directly.
+        const auto parsed = FolderManager::parseGitStatusOutput(
+            "## main...origin/main [ahead 2, behind 1]\n"
+            " M entries/2026/note.md\n"
+            "?? entries/2026/Assets/pic.png\n");
+        QCOMPARE(parsed.branch, QString("main"));
+        QVERIFY(parsed.hasUpstream);
+        QCOMPARE(parsed.ahead, 2);
+        QCOMPARE(parsed.behind, 1);
+        QCOMPARE(parsed.dirtyCount, 2);
+
+        const auto fresh = FolderManager::parseGitStatusOutput("## No commits yet on main\n?? README.md\n");
+        QCOMPARE(fresh.branch, QString("main"));
+        QVERIFY(!fresh.hasUpstream);
+        QCOMPARE(fresh.dirtyCount, 1);
+
+        // Mirror ~/Journals structure: non-git container with nested git repo + .obsidian hidden folder.
+        QTemporaryDir dir;
+        const QString root = dir.filePath("Journals");
+        QVERIFY(QDir().mkpath(root + "/.obsidian"));
+        QVERIFY(write(root + "/.obsidian/app.json", "{}"));
+        QVERIFY(write(root + "/shot.png", "png"));
+
+        const QString bareRemote = dir.filePath("remote.git");
+        QVERIFY(QProcess::execute("git", {"init", "--bare", "-b", "main", bareRemote}) == 0);
+
+        const QString nestedRepo = root + "/private-journal-2027";
+        QVERIFY(QProcess::execute("git", {"clone", bareRemote, nestedRepo}) == 0);
+        QVERIFY(QProcess::execute("git", {"-C", nestedRepo, "config", "user.email", "test@vault.local"}) == 0);
+        QVERIFY(QProcess::execute("git", {"-C", nestedRepo, "config", "user.name", "Vault Tester"}) == 0);
+        QVERIFY(QDir().mkpath(nestedRepo + "/entries/2026/12"));
+        QVERIFY(write(nestedRepo + "/README.md", "# Journal\n"));
+        QVERIFY(write(nestedRepo + "/entries/2026/12/entry.md", "Day 1\n"));
+        QVERIFY(QProcess::execute("git", {"-C", nestedRepo, "add", "-A"}) == 0);
+        QVERIFY(QProcess::execute("git", {"-C", nestedRepo, "commit", "-m", "init"}) == 0);
+        QVERIFY(QProcess::execute("git", {"-C", nestedRepo, "push", "-u", "origin", "main"}) == 0);
+
+        FolderManager fm;
+        QVERIFY(fm.openFolder(root));
+        QCOMPARE(fm.rootName(), QString("Journals"));
+        QVERIFY(fm.hasGitRepo());
+        QCOMPARE(fm.gitRepoName(), QString("private-journal-2027"));
+        QTRY_COMPARE_WITH_TIMEOUT(fm.gitBranch(), QString("main"), 5000);
+        QCOMPARE(fm.gitDirtyCount(), 0);
+
+        // Hidden .obsidian and .git must not appear; nested repo must be flagged isGitRepo.
+        bool sawHidden = false;
+        bool sawNestedGit = false;
+        bool sawReadme = false;
+        for (const QVariant &v : fm.entries()) {
+            const QVariantMap m = v.toMap();
+            const QString name = m.value("name").toString();
+            if (name.startsWith('.'))
+                sawHidden = true;
+            if (name == "private-journal-2027" && m.value("isGitRepo").toBool())
+                sawNestedGit = true;
+            if (name == "README.md")
+                sawReadme = true;
+        }
+        QVERIFY(!sawHidden);
+        QVERIFY(sawNestedGit);
+        QVERIFY(sawReadme);
+
+        // Modify a file, commit & push via async FolderManager API, then pull from a second clone.
+        QVERIFY(write(nestedRepo + "/README.md", "# Journal Updated\n"));
+        fm.refreshGitStatus();
+        QTRY_COMPARE_WITH_TIMEOUT(fm.gitDirtyCount(), 1, 5000);
+        fm.gitCommitAndPush("Update journal README");
+        QTRY_VERIFY_WITH_TIMEOUT(!fm.gitBusy() && fm.gitDirtyCount() == 0 && fm.gitAhead() == 0, 10000);
+        QVERIFY(!fm.gitStatusIsError());
+
+        // Create a remote commit from a second clone, then pull via FolderManager::gitPull().
+        const QString peer = dir.filePath("peer");
+        QVERIFY(QProcess::execute("git", {"clone", bareRemote, peer}) == 0);
+        QVERIFY(QProcess::execute("git", {"-C", peer, "config", "user.email", "peer@vault.local"}) == 0);
+        QVERIFY(QProcess::execute("git", {"-C", peer, "config", "user.name", "Peer"}) == 0);
+        QVERIFY(write(peer + "/REMOTE.md", "From peer\n"));
+        QVERIFY(QProcess::execute("git", {"-C", peer, "add", "-A"}) == 0);
+        QVERIFY(QProcess::execute("git", {"-C", peer, "commit", "-m", "remote change"}) == 0);
+        QVERIFY(QProcess::execute("git", {"-C", peer, "push", "origin", "main"}) == 0);
+
+        fm.gitPull();
+        QTRY_VERIFY_WITH_TIMEOUT(!fm.gitBusy() && QFileInfo::exists(nestedRepo + "/REMOTE.md"), 10000);
+        QVERIFY(!fm.gitStatusIsError());
+    }
+
+    void leftNavCollapseAndTreeOpenWorkInQml() {
+        QTemporaryDir dir;
+        const QString root = dir.filePath("Vault");
+        QVERIFY(QDir().mkpath(root + "/sub"));
+        const QString readme = root + "/README.md";
+        QVERIFY(write(readme, "# Hello Vault\n"));
+        QVERIFY(QProcess::execute("git", {"init", "-b", "main", root}) == 0);
+
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        auto *proof = new Proofreader(dir.filePath("dict.txt"));
+        auto *picker = new FakeFilePicker;
+        Backend backend(&theme, picker, false, nullptr, proof);
+        picker->setParent(&backend);
+        proof->setParent(&backend);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *navPanel = item(window->contentItem(), "folderNavPanel");
+        QVERIFY(navPanel);
+        QVERIFY(!navPanel->isVisible());
+
+        // Opening a folder expands left nav and displays the Git card.
+        QVERIFY(backend.openFolderPath(root));
+        QTRY_VERIFY(navPanel->isVisible());
+        auto *gitCard = item(navPanel, "navGitCard");
+        QVERIFY(gitCard);
+        QTRY_VERIFY(gitCard->isVisible());
+
+        // Clicking README.md row loads the file in the editor.
+        QQuickItem *readmeRow = nullptr;
+        QTRY_VERIFY((readmeRow = item(navPanel, "treeRow_README.md")) != nullptr);
+        const QPoint rowPt = readmeRow->mapToScene(QPointF(readmeRow->width() / 2, readmeRow->height() / 2)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, rowPt);
+        QTRY_COMPARE(backend.filePath(), QFileInfo(readme).absoluteFilePath());
+        QTRY_VERIFY(backend.text().contains("# Hello Vault"));
+
+        // Collapse via button and re-open via Ctrl+Shift+E shortcut.
+        auto *collapseBtn = item(navPanel, "navCollapseButton");
+        QVERIFY(collapseBtn && collapseBtn->width() >= 24.0 && collapseBtn->height() >= 24.0);
+        const QPoint cPt = collapseBtn->mapToScene(QPointF(collapseBtn->width() / 2, collapseBtn->height() / 2)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, cPt);
+        QTRY_VERIFY(!navPanel->isVisible());
+
+        QTest::keyClick(window, Qt::Key_E, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(navPanel->isVisible());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
 };

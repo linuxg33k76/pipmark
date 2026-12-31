@@ -25,6 +25,8 @@ ApplicationWindow {
     // Split divider ratio (0.25 .. 0.75), loaded once from backend on startup
     // to avoid binding loops when persisting updates.
     property real splitRatio: 0.5
+    // Left navigation drawer width (180 .. 420), loaded once on startup.
+    property int leftNavWidth: 248
     // Guards proportional scroll sync so editor and preview never loop.
     property bool syncingScroll: false
     // Tracks pending destructive action behind the unsaved-changes dialog.
@@ -203,9 +205,24 @@ ApplicationWindow {
             editor.forceActiveFocus()
         } else if (actionName === "open") {
             backend.requestOpen()
+        } else if (actionName.indexOf("open_path:") === 0) {
+            const targetPath = actionName.slice(10)
+            backend.openPath(targetPath)
+            editor.forceActiveFocus()
         } else if (actionName === "quit") {
             Qt.quit()
         }
+    }
+
+    function requestGitPush() {
+        const fm = backend.folderManager
+        if (!fm || !fm.hasGitRepo)
+            return
+        if (fm.gitDirtyCount > 0) {
+            gitCommitDialog.open()
+            return
+        }
+        fm.gitPushOnly()
     }
 
     function openFind() {
@@ -382,6 +399,7 @@ ApplicationWindow {
         win.width = backend.windowWidth
         win.height = backend.windowHeight
         win.splitRatio = backend.splitRatio
+        win.leftNavWidth = backend.leftNavWidth
         syncEditorFromBackend()
         syncPreviewFromBackend(true)
         backend.attachHighlighter(editor.textDocument)
@@ -394,6 +412,8 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+,"; onActivated: settingsDialog.opened ? settingsDialog.close() : settingsDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+G"; onActivated: win.proofPanelOpen = !win.proofPanelOpen }
     Shortcut { sequence: "Ctrl+Shift+D"; onActivated: dictionaryDialog.opened ? dictionaryDialog.close() : dictionaryDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+E"; onActivated: backend.leftNavVisible = !backend.leftNavVisible }
+    Shortcut { sequence: "Ctrl+Shift+O"; onActivated: backend.requestOpenFolder() }
     Shortcut { sequence: "Ctrl+N"; onActivated: win.requestGuardedAction("new") }
     Shortcut { sequence: "Ctrl+O"; onActivated: win.requestGuardedAction("open") }
     Shortcut { sequence: "Ctrl+S"; onActivated: backend.save() }
@@ -402,7 +422,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+F"; onActivated: win.openFind() }
     Shortcut { sequence: "F3"; enabled: win.findOpen; onActivated: win.runFindNext() }
     Shortcut { sequence: "Shift+F3"; enabled: win.findOpen; onActivated: win.runFindPrev() }
-    Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !settingsDialog.opened && !dictionaryDialog.opened && !unsavedDialog.opened; onActivated: win.closeFind() }
+    Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !settingsDialog.opened && !dictionaryDialog.opened && !unsavedDialog.opened && !gitCommitDialog.opened; onActivated: win.closeFind() }
 
     Shortcut { sequence: "Ctrl+1"; onActivated: { backend.viewMode = 0; win.activePane = "edit"; editor.forceActiveFocus() } }
     Shortcut { sequence: "Ctrl+2"; onActivated: backend.viewMode = 1 }
@@ -489,6 +509,20 @@ ApplicationWindow {
                         RowLayout {
                             spacing: 8
                             Layout.minimumWidth: 160
+
+                            PipButton {
+                                objectName: "navToggleButton"
+                                iconName: "sidebar"
+                                active: backend.leftNavVisible
+                                toolTipText: qsTr("Toggle left nav (Ctrl+Shift+E)")
+                                fgColor: p.fg
+                                activeBg: p.fg
+                                activeFg: p.screenBg
+                                borderColor: p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: backend.leftNavVisible = !backend.leftNavVisible
+                            }
 
                             Rectangle {
                                 Layout.preferredWidth: 8
@@ -642,6 +676,19 @@ ApplicationWindow {
                                 cornerRadius: theme.radius
                                 fontFamily: win.monoFont
                                 onClicked: win.requestGuardedAction("open")
+                            }
+
+                            PipButton {
+                                objectName: "openFolderButton"
+                                iconName: "openfolder"
+                                toolTipText: qsTr("Open folder (Ctrl+Shift+O)")
+                                fgColor: p.fg
+                                activeBg: p.fg
+                                activeFg: p.screenBg
+                                borderColor: p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: backend.requestOpenFolder()
                             }
 
                             PipButton {
@@ -824,11 +871,88 @@ ApplicationWindow {
                     }
                 }
 
-                // === MAIN WORKSPACE: EDIT / SPLIT / PREVIEW ===
+                // === MAIN WORKSPACE: COLLAPSIBLE LEFT NAV + EDIT / SPLIT / PREVIEW ===
                 Item {
-                    id: workspace
+                    id: workspaceHost
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+
+                    readonly property real navWidth: backend.leftNavVisible
+                        ? Math.min(win.leftNavWidth, Math.max(180, Math.floor(win.width * 0.42)))
+                        : 0
+                    readonly property real navDividerWidth: backend.leftNavVisible ? 5 : 0
+
+                    FolderNavPanel {
+                        id: folderNav
+                        visible: backend.leftNavVisible
+                        x: 0
+                        y: 0
+                        width: workspaceHost.navWidth
+                        height: workspaceHost.height
+                        themeColors: win.p
+                        fontFamily: win.monoFont
+                        cornerRadius: theme.radius
+                        rightToLeft: win.rightToLeft
+                        onOpenFolderRequested: backend.requestOpenFolder()
+                        onOpenFileRequested: function(filePath) {
+                            if (filePath === backend.filePath)
+                                return
+                            win.requestGuardedAction("open_path:" + filePath)
+                        }
+                        onGitPushRequested: win.requestGitPush()
+                        onCollapseRequested: backend.leftNavVisible = false
+                    }
+
+                    Rectangle {
+                        id: navDivider
+                        objectName: "navDivider"
+                        visible: backend.leftNavVisible
+                        x: workspaceHost.navWidth
+                        y: 0
+                        width: workspaceHost.navDividerWidth
+                        height: workspaceHost.height
+                        color: navDividerMouse.pressed || navDividerMouse.containsMouse ? p.surfaceBg : p.codeBg
+
+                        Rectangle {
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: navDividerMouse.pressed || navDividerMouse.containsMouse ? 2 : 1
+                            color: navDividerMouse.pressed || navDividerMouse.containsMouse ? p.fgBright : p.border
+                        }
+
+                        MouseArea {
+                            id: navDividerMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.SplitHCursor
+                            property real startX: 0
+                            property int startWidth: 248
+                            onPressed: function(mouse) {
+                                startX = mapToItem(workspaceHost, mouse.x, mouse.y).x
+                                startWidth = win.leftNavWidth
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (!pressed)
+                                    return
+                                const curX = mapToItem(workspaceHost, mouse.x, mouse.y).x
+                                const maxW = Math.min(420, Math.max(180, Math.floor(workspaceHost.width * 0.42)))
+                                win.leftNavWidth = Math.max(180, Math.min(maxW, Math.round(startWidth + (curX - startX))))
+                            }
+                            onReleased: backend.leftNavWidth = win.leftNavWidth
+                            onDoubleClicked: {
+                                win.leftNavWidth = 248
+                                backend.leftNavWidth = 248
+                            }
+                        }
+                    }
+
+                    Item {
+                        id: workspace
+                        x: workspaceHost.navWidth + workspaceHost.navDividerWidth
+                        y: 0
+                        width: workspaceHost.width - workspaceHost.navWidth - workspaceHost.navDividerWidth
+                        height: workspaceHost.height
 
                     readonly property bool showEditor: backend.viewMode === 0 || backend.viewMode === 1
                     readonly property bool showPreview: backend.viewMode === 1 || backend.viewMode === 2
@@ -1676,6 +1800,7 @@ ApplicationWindow {
                             }
                         }
                     }
+                    }
                 }
 
                 // === COLLAPSIBLE SPELL & GRAMMAR PANEL ===
@@ -2025,6 +2150,23 @@ ApplicationWindow {
         fontFamily: win.monoFont
         cornerRadius: theme.radius
         rightToLeft: win.rightToLeft
+    }
+
+    // === GIT COMMIT & PUSH DIALOG ===
+    PipGitCommitDialog {
+        id: gitCommitDialog
+        themeColors: win.p
+        fontFamily: win.monoFont
+        cornerRadius: theme.radius
+        rightToLeft: win.rightToLeft
+        repoName: backend.folderManager.gitRepoName
+        branchName: backend.folderManager.gitBranch
+        dirtyCount: backend.folderManager.gitDirtyCount
+        aheadCount: backend.folderManager.gitAhead
+        onCommitAndPushRequested: function(message) {
+            backend.folderManager.gitCommitAndPush(message)
+        }
+        onPushOnlyRequested: backend.folderManager.gitPushOnly()
     }
 
     // === UNSAVED CHANGES GUARD ===

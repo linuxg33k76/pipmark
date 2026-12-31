@@ -362,6 +362,112 @@ Item {
                          12 + Math.cos(a) * 9.2, 12 + Math.sin(a) * 9.2)
                 }
                 break
+            case "sidebar":
+                ctx.strokeRect(3.5, 4.5, 17, 15)
+                line(9.5, 4.5, 9.5, 19.5)
+                line(5.5, 8.5, 7.8, 8.5)
+                line(5.5, 11.5, 7.8, 11.5)
+                line(5.5, 14.5, 7.8, 14.5)
+                break
+            case "openfolder":
+                ctx.beginPath()
+                ctx.moveTo(3, 6.5)
+                ctx.lineTo(9, 6.5)
+                ctx.lineTo(11, 8.8)
+                ctx.lineTo(19, 8.8)
+                ctx.lineTo(19, 11.5)
+                ctx.stroke()
+                ctx.beginPath()
+                ctx.moveTo(3, 6.5)
+                ctx.lineTo(3, 18.5)
+                ctx.lineTo(18.5, 18.5)
+                ctx.lineTo(21, 11.5)
+                ctx.lineTo(5.8, 11.5)
+                ctx.lineTo(3, 18.5)
+                ctx.stroke()
+                break
+            case "folder":
+                ctx.beginPath()
+                ctx.moveTo(3.5, 6.5)
+                ctx.lineTo(9.5, 6.5)
+                ctx.lineTo(11.5, 9)
+                ctx.lineTo(20.5, 9)
+                ctx.lineTo(20.5, 18)
+                ctx.lineTo(3.5, 18)
+                ctx.closePath()
+                ctx.stroke()
+                break
+            case "folderopen":
+                ctx.beginPath()
+                ctx.moveTo(3.5, 6.5)
+                ctx.lineTo(9.5, 6.5)
+                ctx.lineTo(11.5, 9)
+                ctx.lineTo(19.5, 9)
+                ctx.lineTo(19.5, 11.5)
+                ctx.stroke()
+                ctx.beginPath()
+                ctx.moveTo(3.5, 6.5)
+                ctx.lineTo(3.5, 18)
+                ctx.lineTo(19, 18)
+                ctx.lineTo(21, 11.5)
+                ctx.lineTo(6, 11.5)
+                ctx.lineTo(3.5, 18)
+                ctx.stroke()
+                break
+            case "file":
+                ctx.beginPath()
+                ctx.moveTo(6, 4)
+                ctx.lineTo(14, 4)
+                ctx.lineTo(18, 8)
+                ctx.lineTo(18, 20)
+                ctx.lineTo(6, 20)
+                ctx.closePath()
+                ctx.stroke()
+                line(14, 4, 14, 8)
+                line(14, 8, 18, 8)
+                break
+            case "refresh":
+                ctx.beginPath()
+                ctx.arc(12, 12, 6.5, -Math.PI * 0.3, Math.PI * 1.45)
+                ctx.stroke()
+                ctx.beginPath()
+                ctx.moveTo(15, 4.5)
+                ctx.lineTo(16.8, 8.2)
+                ctx.lineTo(12.8, 8.6)
+                ctx.stroke()
+                break
+            case "gitpull":
+                line(12, 4.5, 12, 15)
+                ctx.beginPath()
+                ctx.moveTo(7.5, 10.5)
+                ctx.lineTo(12, 15.2)
+                ctx.lineTo(16.5, 10.5)
+                ctx.stroke()
+                line(5.5, 19, 18.5, 19)
+                break
+            case "gitpush":
+                line(12, 15.2, 12, 4.5)
+                ctx.beginPath()
+                ctx.moveTo(7.5, 9.2)
+                ctx.lineTo(12, 4.5)
+                ctx.lineTo(16.5, 9.2)
+                ctx.stroke()
+                line(5.5, 19, 18.5, 19)
+                break
+            case "chevronright":
+                ctx.beginPath()
+                ctx.moveTo(9, 6.5)
+                ctx.lineTo(15, 12)
+                ctx.lineTo(9, 17.5)
+                ctx.stroke()
+                break
+            case "chevrondown":
+                ctx.beginPath()
+                ctx.moveTo(6.5, 9)
+                ctx.lineTo(12, 15)
+                ctx.lineTo(17.5, 9)
+                ctx.stroke()
+                break
             }
 
             ctx.restore()

@@ -34,6 +34,8 @@ Popup {
         { key: "Ctrl+Shift+M", desc: qsTr("Open Markdown icon menu at cursor") },
         { key: "Ctrl+1 / 2 / 3", desc: qsTr("Edit / Split / Preview mode") },
         { key: "Ctrl+N / O / S", desc: qsTr("New / Open / Save file") },
+        { key: "Ctrl+Shift+O", desc: qsTr("Open folder in left nav") },
+        { key: "Ctrl+Shift+E", desc: qsTr("Toggle left nav drawer") },
         { key: "Ctrl+Shift+S", desc: qsTr("Save file as...") },
         { key: "Ctrl+F",       desc: qsTr("Find in document") },
         { key: "Ctrl+B / I",   desc: qsTr("Bold / Italic selection") },

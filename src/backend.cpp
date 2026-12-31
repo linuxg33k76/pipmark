@@ -25,6 +25,7 @@
 #include <cmath>
 
 #include "filepicker.h"
+#include "foldermanager.h"
 #include "markdownhighlighter.h"
 #include "portalfilepicker.h"
 #include "proofreader.h"
@@ -301,6 +302,7 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QOb
     , m_theme(theme)
     , m_filePicker(filePicker)
     , m_proofreader(proofreader)
+    , m_folderManager(new FolderManager(this))
     , m_persistSettings(persistSettings) {
     if (!m_filePicker)
         m_filePicker = new PortalFilePicker(this);
@@ -316,8 +318,41 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QOb
             saveToPath(url.toLocalFile());
     });
     connect(m_filePicker, &FilePicker::folderSelected, this, [this](const QUrl &url) {
-        if (url.isLocalFile())
+        if (!url.isLocalFile())
+            return;
+        if (m_folderPickerPurpose == FolderPickerPurpose::WorkspaceFolder)
+            openFolderPath(url.toLocalFile());
+        else
             setDefaultSaveDir(url.toLocalFile());
+    });
+    connect(m_folderManager, &FolderManager::statusNotice, this, &Backend::setStatus);
+    connect(m_folderManager, &FolderManager::gitPullSucceeded, this, [this](const QString &repoRoot) {
+        if (m_filePath.isEmpty())
+            return;
+        const QString cleanFile = QDir::cleanPath(m_filePath);
+        if (!cleanFile.startsWith(QDir::cleanPath(repoRoot) + QLatin1Char('/')))
+            return;
+        if (modified()) {
+            setStatus(tr("Git pull complete (unsaved edits kept in open file)"));
+            return;
+        }
+        QFile file(m_filePath);
+        if (!file.open(QIODevice::ReadOnly))
+            return;
+        QString contents = QString::fromUtf8(file.readAll());
+        contents.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+        contents.replace(QChar('\r'), QChar('\n'));
+        if (contents != m_text) {
+            m_text = contents;
+            m_savedText = contents;
+            emit textChanged();
+            emit documentReplaced();
+            recomputeStats();
+            recomputePreview();
+            if (m_proofreader)
+                m_proofreader->checkNow(m_text);
+            setStatus(tr("Reloaded %1 after git pull").arg(fileName()));
+        }
     });
     connect(m_filePicker, &FilePicker::failed, this, [this](const QString &msg, bool) {
         setStatus(msg, true);
@@ -618,10 +653,59 @@ QVariantMap Backend::validateAndSetDefaultSaveDir(const QString &path) {
 }
 
 void Backend::requestChooseSaveDir() {
+    m_folderPickerPurpose = FolderPickerPurpose::DefaultSaveDir;
     QString err;
     if (!ensureSaveDirectoryReady(m_defaultSaveDir, &err))
         setStatus(err, true);
     m_filePicker->openFolder(m_defaultSaveDir);
+}
+
+QObject *Backend::folderManagerObject() const {
+    return m_folderManager;
+}
+
+void Backend::setLeftNavVisible(bool visible) {
+    if (m_leftNavVisible == visible)
+        return;
+    m_leftNavVisible = visible;
+    emit leftNavChanged();
+    saveSettings();
+}
+
+void Backend::setLeftNavWidth(int width) {
+    width = qBound(180, width, 420);
+    if (m_leftNavWidth == width)
+        return;
+    m_leftNavWidth = width;
+    emit leftNavChanged();
+    saveSettings();
+}
+
+void Backend::requestOpenFolder() {
+    m_folderPickerPurpose = FolderPickerPurpose::WorkspaceFolder;
+    QString start = m_folderManager->hasFolder()
+        ? m_folderManager->rootPath()
+        : (m_filePath.isEmpty() ? m_defaultSaveDir : QFileInfo(m_filePath).absolutePath());
+    if (!QDir(start).exists())
+        start = QDir::homePath();
+    m_filePicker->openFolder(start);
+}
+
+bool Backend::openFolderPath(const QString &path) {
+    if (!m_folderManager->openFolder(path))
+        return false;
+    m_leftNavVisible = true;
+    emit leftNavChanged();
+    saveSettings();
+    return true;
+}
+
+bool Backend::isTextFilePath(const QString &path) const {
+    return FolderManager::isTextFile(path);
+}
+
+void Backend::notifyStatus(const QString &message, bool isError) {
+    setStatus(message, isError);
 }
 
 void Backend::resetDefaultSaveDir() {
@@ -1322,6 +1406,8 @@ void Backend::newDocument() {
     recomputePreview();
     if (m_proofreader)
         m_proofreader->checkNow(m_text);
+    if (m_folderManager)
+        m_folderManager->setActiveFilePath({});
     setStatus(tr("New holotape initialized"));
 }
 
@@ -1384,13 +1470,20 @@ bool Backend::openPath(const QString &path) {
     recomputePreview();
     if (m_proofreader)
         m_proofreader->checkNow(m_text);
+    if (m_folderManager)
+        m_folderManager->setActiveFilePath(m_filePath);
     setStatus(tr("Loaded %1").arg(fileName()));
     return true;
 }
 
 void Backend::loadInitialFile(const QString &path) {
-    if (!path.isEmpty())
-        openPath(path);
+    if (path.isEmpty())
+        return;
+    if (QFileInfo(path).isDir()) {
+        openFolderPath(path);
+        return;
+    }
+    openPath(path);
 }
 
 void Backend::save() {
@@ -1439,7 +1532,13 @@ bool Backend::saveToPath(const QString &path, bool isAutoSave) {
     m_savedText = m_text;
     if (pathChanged) {
         emit fileChanged();
+        if (m_folderManager) {
+            m_folderManager->setActiveFilePath(m_filePath);
+            m_folderManager->refresh();
+        }
         recomputePreview();
+    } else if (m_folderManager && m_folderManager->hasGitRepo()) {
+        m_folderManager->refreshGitStatus();
     }
     if (m_lastModified) {
         m_lastModified = false;
@@ -1725,6 +1824,11 @@ void Backend::loadSettings() {
     m_autosaveDelaySeconds = qBound(1, settings.value(QStringLiteral("autosaveDelaySeconds"), 5).toInt(), 300);
     m_defaultSaveDir = expandDirectoryPath(
         settings.value(QStringLiteral("defaultSaveDir"), defaultSaveDirectoryPath()).toString());
+    m_leftNavVisible = settings.value(QStringLiteral("leftNavVisible"), false).toBool();
+    m_leftNavWidth = qBound(180, settings.value(QStringLiteral("leftNavWidth"), 248).toInt(), 420);
+    const QString savedFolder = settings.value(QStringLiteral("workspaceFolder")).toString();
+    if (!savedFolder.isEmpty() && QDir(savedFolder).exists())
+        m_folderManager->openFolder(savedFolder);
     m_spellCheckEnabled = settings.value(QStringLiteral("spellCheckEnabled"), true).toBool();
     m_grammarCheckEnabled = settings.value(QStringLiteral("grammarCheckEnabled"), true).toBool();
 }
@@ -1746,6 +1850,9 @@ void Backend::saveSettings() {
     settings.setValue(QStringLiteral("autosaveEnabled"), m_autosaveEnabled);
     settings.setValue(QStringLiteral("autosaveDelaySeconds"), m_autosaveDelaySeconds);
     settings.setValue(QStringLiteral("defaultSaveDir"), m_defaultSaveDir);
+    settings.setValue(QStringLiteral("leftNavVisible"), m_leftNavVisible);
+    settings.setValue(QStringLiteral("leftNavWidth"), m_leftNavWidth);
+    settings.setValue(QStringLiteral("workspaceFolder"), m_folderManager ? m_folderManager->rootPath() : QString());
     settings.setValue(QStringLiteral("spellCheckEnabled"), m_spellCheckEnabled);
     settings.setValue(QStringLiteral("grammarCheckEnabled"), m_grammarCheckEnabled);
 }

@@ -11,6 +11,7 @@
 #include "markdownrenderer.h"
 
 class FilePicker;
+class FolderManager;
 class MarkdownHighlighter;
 class Proofreader;
 class Theme;
@@ -45,6 +46,9 @@ class Backend : public QObject {
     Q_PROPERTY(int autosaveDelaySeconds READ autosaveDelaySeconds WRITE setAutosaveDelaySeconds NOTIFY settingsChanged)
     Q_PROPERTY(QString defaultSaveDir READ defaultSaveDir WRITE setDefaultSaveDir NOTIFY settingsChanged)
     Q_PROPERTY(QString defaultSaveDirDisplay READ defaultSaveDirDisplay NOTIFY settingsChanged)
+    Q_PROPERTY(QObject *folderManager READ folderManagerObject CONSTANT)
+    Q_PROPERTY(bool leftNavVisible READ leftNavVisible WRITE setLeftNavVisible NOTIFY leftNavChanged)
+    Q_PROPERTY(int leftNavWidth READ leftNavWidth WRITE setLeftNavWidth NOTIFY leftNavChanged)
     Q_PROPERTY(int previewWidth READ previewWidth WRITE setPreviewWidth NOTIFY settingsChanged)
     Q_PROPERTY(bool spellCheckEnabled READ spellCheckEnabled WRITE setSpellCheckEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool grammarCheckEnabled READ grammarCheckEnabled WRITE setGrammarCheckEnabled NOTIFY settingsChanged)
@@ -103,6 +107,10 @@ public:
     int autosaveDelaySeconds() const { return m_autosaveDelaySeconds; }
     QString defaultSaveDir() const { return m_defaultSaveDir; }
     QString defaultSaveDirDisplay() const;
+    FolderManager *folderManager() const { return m_folderManager; }
+    QObject *folderManagerObject() const;
+    bool leftNavVisible() const { return m_leftNavVisible; }
+    int leftNavWidth() const { return m_leftNavWidth; }
     int previewWidth() const { return m_previewWidth; }
     bool spellCheckEnabled() const { return m_spellCheckEnabled; }
     bool grammarCheckEnabled() const { return m_grammarCheckEnabled; }
@@ -143,6 +151,12 @@ public:
     Q_INVOKABLE QVariantMap validateAndSetDefaultSaveDir(const QString &path);
     Q_INVOKABLE void requestChooseSaveDir();
     Q_INVOKABLE void resetDefaultSaveDir();
+    void setLeftNavVisible(bool visible);
+    void setLeftNavWidth(int width);
+    Q_INVOKABLE void requestOpenFolder();
+    Q_INVOKABLE bool openFolderPath(const QString &path);
+    Q_INVOKABLE bool isTextFilePath(const QString &path) const;
+    Q_INVOKABLE void notifyStatus(const QString &message, bool isError = false);
     void setPreviewWidth(int width);
     void setSpellCheckEnabled(bool enabled);
     void setGrammarCheckEnabled(bool enabled);
@@ -225,6 +239,7 @@ signals:
     void viewModeChanged();
     void paletteChanged();
     void settingsChanged();
+    void leftNavChanged();
     void statusChanged();
     void findChanged();
     void saveSucceeded();
@@ -251,7 +266,10 @@ private:
     Theme *m_theme = nullptr;
     FilePicker *m_filePicker = nullptr;
     Proofreader *m_proofreader = nullptr;
+    FolderManager *m_folderManager = nullptr;
     bool m_persistSettings = true;
+    enum class FolderPickerPurpose { DefaultSaveDir, WorkspaceFolder };
+    FolderPickerPurpose m_folderPickerPurpose = FolderPickerPurpose::DefaultSaveDir;
     QPointer<MarkdownHighlighter> m_highlighter;
 
     QString m_text;
@@ -281,6 +299,8 @@ private:
     bool m_autosaveEnabled = true;
     int m_autosaveDelaySeconds = 5;
     QString m_defaultSaveDir;
+    bool m_leftNavVisible = false;
+    int m_leftNavWidth = 248;
     bool m_autosavePaused = false;
     int m_previewWidth = 520;
     bool m_spellCheckEnabled = true;
