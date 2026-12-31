@@ -474,6 +474,17 @@ Item {
                 line(13.5, 9.5, 13.5, 14.5)
                 line(11, 12, 16, 12)
                 break
+            case "weather":
+                ctx.beginPath()
+                ctx.arc(15.2, 8.6, 3.6, 0, Math.PI * 2)
+                ctx.stroke()
+                ctx.beginPath()
+                ctx.arc(9.2, 15.2, 3.2, Math.PI * 0.5, Math.PI * 1.55)
+                ctx.arc(13.2, 13.2, 3.8, Math.PI * 1.05, Math.PI * 1.98)
+                ctx.arc(16.8, 15.4, 2.8, Math.PI * 1.45, Math.PI * 0.5)
+                ctx.closePath()
+                ctx.stroke()
+                break
             }
 
             ctx.restore()

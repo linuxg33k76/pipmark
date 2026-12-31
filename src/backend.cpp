@@ -26,6 +26,7 @@
 
 #include "filepicker.h"
 #include "foldermanager.h"
+#include "journalservice.h"
 #include "markdownhighlighter.h"
 #include "portalfilepicker.h"
 #include "proofreader.h"
@@ -303,6 +304,7 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QOb
     , m_filePicker(filePicker)
     , m_proofreader(proofreader)
     , m_folderManager(new FolderManager(this))
+    , m_journalService(new JournalService(this))
     , m_persistSettings(persistSettings) {
     if (!m_filePicker)
         m_filePicker = new PortalFilePicker(this);
@@ -328,6 +330,15 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QOb
             setDefaultSaveDir(url.toLocalFile());
     });
     connect(m_folderManager, &FolderManager::statusNotice, this, &Backend::setStatus);
+    connect(m_journalService, &JournalService::statusNotice, this, &Backend::setStatus);
+    connect(m_journalService, &JournalService::weatherUpdated, this, [this](const QVariantMap &wx) {
+        if (m_pendingWeatherEntryPath.isEmpty() || m_filePath != m_pendingWeatherEntryPath)
+            return;
+        m_pendingWeatherEntryPath.clear();
+        QVariantMap patch;
+        patch.insert(QStringLiteral("weather"), wx);
+        applyJournalMetadata(patch);
+    });
     connect(m_folderManager, &FolderManager::gitPullSucceeded, this, [this](const QString &repoRoot) {
         if (m_filePath.isEmpty())
             return;
@@ -677,6 +688,46 @@ QObject *Backend::folderManagerObject() const {
     return m_folderManager;
 }
 
+QObject *Backend::journalServiceObject() const {
+    return m_journalService;
+}
+
+QVariantMap Backend::currentFrontMatterSummary() const {
+    return JournalService::parseFrontMatterSummary(m_text);
+}
+
+void Backend::refreshJournalPlaces() {
+    if (!m_journalService)
+        return;
+    QString repoRoot;
+    if (!m_filePath.isEmpty())
+        repoRoot = FolderManager::findEnclosingGitRepo(m_filePath);
+    if (repoRoot.isEmpty() && m_folderManager && m_folderManager->hasGitRepo())
+        repoRoot = m_folderManager->gitRepoRoot();
+    if (repoRoot.isEmpty() && m_folderManager && m_folderManager->hasFolder())
+        repoRoot = m_folderManager->rootPath();
+    m_journalService->loadPlacesForRepo(repoRoot);
+}
+
+void Backend::applyJournalMetadata(const QVariantMap &meta) {
+    const QString updated = JournalService::upsertFrontMatter(m_text, meta);
+    if (updated == m_text)
+        return;
+    m_text = updated;
+    emit textChanged();
+    emit documentReplaced();
+    recomputeStats();
+    recomputePreview();
+    if (modified() != m_lastModified) {
+        m_lastModified = modified();
+        emit modifiedChanged();
+    }
+    scheduleAutosave();
+    if (m_proofreader)
+        m_proofreader->scheduleCheck(m_text);
+    setStatus(tr("Updated entry metadata"));
+}
+
 void Backend::setLeftNavVisible(bool visible) {
     if (m_leftNavVisible == visible)
         return;
@@ -710,6 +761,7 @@ bool Backend::openFolderPath(const QString &path) {
     m_leftNavVisible = true;
     emit leftNavChanged();
     saveSettings();
+    refreshJournalPlaces();
     return true;
 }
 
@@ -1451,7 +1503,11 @@ bool Backend::updateTextFromPreviewDocument(QObject *quickTextDocument) {
         return false;
 
     const QString baseDir = m_filePath.isEmpty() ? QString() : QFileInfo(m_filePath).absolutePath();
-    const QString md = MarkdownRenderer::documentToMarkdown(qtd->textDocument(), baseDir, m_palette);
+    QString existingFm;
+    const bool hadFm = JournalService::splitFrontMatter(m_text, &existingFm, nullptr);
+    QString md = MarkdownRenderer::documentToMarkdown(qtd->textDocument(), baseDir, m_palette);
+    if (hadFm)
+        md = QStringLiteral("---\n") + existingFm + QStringLiteral("\n---\n\n") + md;
     if (md == m_text)
         return false;
 
@@ -1700,8 +1756,22 @@ bool Backend::createNewJournalEntry() {
         absPath = targetDir.filePath(fileName);
     }
 
-    const QString initialContent = QStringLiteral("# %1\n\n")
-                                       .arg(now.toString(QStringLiteral("yyyy-MM-dd — HH:mm")));
+    // Build SCHEMA.md-compliant YAML frontmatter with saved default place and
+    // offline moon phase, then fetch Open-Meteo weather asynchronously.
+    m_journalService->loadPlacesForRepo(baseDir);
+    m_journalService->refreshMoon(now);
+    const QVariantMap defaultLoc = m_journalService->defaultSavedPlace();
+    QVariantMap meta{
+        {QStringLiteral("id"), QFileInfo(fileName).completeBaseName()},
+        {QStringLiteral("created"), now.toString(Qt::ISODate)},
+        {QStringLiteral("timezone"), JournalService::defaultTimezoneName()},
+        {QStringLiteral("tags"), QStringList{}},
+        {QStringLiteral("moon"), m_journalService->currentMoon()},
+        {QStringLiteral("entry_source"), QStringLiteral("app")},
+    };
+    if (!defaultLoc.isEmpty())
+        meta.insert(QStringLiteral("location"), defaultLoc);
+    const QString initialContent = JournalService::buildFrontMatter(meta) + QStringLiteral("\n\n");
     QSaveFile file(absPath);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly)) {
@@ -1719,6 +1789,12 @@ bool Backend::createNewJournalEntry() {
     if (m_folderManager && m_folderManager->hasFolder()) {
         m_folderManager->refresh();
         m_folderManager->setActiveFilePath(absPath);
+    }
+    // Kick off non-blocking Open-Meteo weather fetch when we have coordinates.
+    if (!defaultLoc.isEmpty()) {
+        m_pendingWeatherEntryPath = m_filePath;
+        m_journalService->setManualLocation(defaultLoc);
+        m_journalService->fetchWeatherForCurrentLocation();
     }
     setStatus(tr("Created journal entry: %1").arg(fileName));
     return true;
@@ -1787,6 +1863,7 @@ bool Backend::openPath(const QString &path) {
         m_proofreader->checkNow(m_text);
     if (m_folderManager)
         m_folderManager->setActiveFilePath(m_filePath);
+    refreshJournalPlaces();
     setStatus(tr("Loaded %1").arg(fileName()));
     return true;
 }

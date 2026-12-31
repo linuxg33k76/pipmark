@@ -447,6 +447,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+O"; onActivated: backend.requestOpenFolder() }
     Shortcut { sequence: "Ctrl+N"; onActivated: win.requestGuardedAction("new") }
     Shortcut { sequence: "Ctrl+Shift+J"; onActivated: win.requestGuardedAction("new_journal") }
+    Shortcut { sequence: "Ctrl+Shift+W"; onActivated: journalMetaDialog.opened ? journalMetaDialog.close() : journalMetaDialog.open() }
     Shortcut { sequence: "Ctrl+O"; onActivated: win.requestGuardedAction("open") }
     Shortcut { sequence: "Ctrl+S"; onActivated: backend.save() }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: backend.saveAs() }
@@ -454,7 +455,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+F"; onActivated: win.openFind() }
     Shortcut { sequence: "F3"; enabled: win.findOpen; onActivated: win.runFindNext() }
     Shortcut { sequence: "Shift+F3"; enabled: win.findOpen; onActivated: win.runFindPrev() }
-    Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !settingsDialog.opened && !dictionaryDialog.opened && !unsavedDialog.opened && !gitCommitDialog.opened && !assetsDirDialog.opened; onActivated: win.closeFind() }
+    Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !settingsDialog.opened && !dictionaryDialog.opened && !unsavedDialog.opened && !gitCommitDialog.opened && !assetsDirDialog.opened && !journalMetaDialog.opened; onActivated: win.closeFind() }
 
     Shortcut { sequence: "Ctrl+1"; onActivated: { backend.viewMode = 0; win.activePane = "edit"; editor.forceActiveFocus() } }
     Shortcut { sequence: "Ctrl+2"; onActivated: backend.viewMode = 1 }
@@ -712,6 +713,20 @@ ApplicationWindow {
                             }
 
                             PipButton {
+                                objectName: "journalMetaButton"
+                                iconName: "weather"
+                                active: journalMetaDialog.opened
+                                toolTipText: qsTr("Location, weather & moon (Ctrl+Shift+W)")
+                                fgColor: p.fg
+                                activeBg: p.fg
+                                activeFg: p.screenBg
+                                borderColor: p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: journalMetaDialog.open()
+                            }
+
+                            PipButton {
                                 iconName: "open"
                                 toolTipText: qsTr("Open file (Ctrl+O)")
                                 fgColor: p.fg
@@ -945,6 +960,7 @@ ApplicationWindow {
                             win.requestGuardedAction("open_path:" + filePath)
                         }
                         onNewJournalEntryRequested: win.requestGuardedAction("new_journal")
+                        onJournalMetaRequested: journalMetaDialog.open()
                         onGitPushRequested: win.requestGitPush()
                         onCollapseRequested: backend.leftNavVisible = false
                     }
@@ -2256,6 +2272,15 @@ ApplicationWindow {
                 win.insertEditorMarkdownAt(win.pendingImagePos, win.pendingImagePos, res.markdown)
         }
         onCancelled: backend.clearPendingImage()
+    }
+
+    // === JOURNAL METADATA (LOCATION / WEATHER / MOON) ===
+    PipJournalMetaDialog {
+        id: journalMetaDialog
+        themeColors: win.p
+        fontFamily: win.monoFont
+        cornerRadius: theme.radius
+        rightToLeft: win.rightToLeft
     }
 
     // === UNSAVED CHANGES GUARD ===

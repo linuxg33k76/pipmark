@@ -1,6 +1,7 @@
 #include "markdownrenderer.h"
 
 #include <QDir>
+#include "journalservice.h"
 #include <QFileInfo>
 #include <QHash>
 #include <QImageReader>
@@ -379,6 +380,69 @@ bool isBlockStart(const QStringList &lines, int index) {
     return false;
 }
 
+QString renderFrontMatterCard(const QVariantMap &fm, const PipPalette &p, int fontSize) {
+    if (fm.isEmpty())
+        return {};
+    const QString id = fm.value(QStringLiteral("id")).toString().trimmed();
+    const QString title = fm.value(QStringLiteral("title")).toString().trimmed();
+    const QString created = fm.value(QStringLiteral("created")).toString().trimmed();
+    const QVariantMap loc = fm.value(QStringLiteral("location")).toMap();
+    const QVariantMap wx = fm.value(QStringLiteral("weather")).toMap();
+    const QVariantMap moon = fm.value(QStringLiteral("moon")).toMap();
+    const QStringList tags = fm.value(QStringLiteral("tags")).toStringList();
+
+    QStringList rows;
+    QString headerLabel = id.isEmpty() ? QStringLiteral("JOURNAL ENTRY") : id;
+    if (!created.isEmpty())
+        headerLabel += QStringLiteral("  //  ") + created.left(16).replace('T', ' ');
+    rows << QStringLiteral("<tr><td style=\"background-color:%1; color:%2; padding:4px 10px; font-size:%3px; font-weight:bold; border-bottom:1px solid %4;\">[ ENTRY // %5 ]</td></tr>")
+                .arg(hex(p.surfaceBg), hex(p.accent))
+                .arg(qMax(10, fontSize - 2))
+                .arg(hex(p.border), esc(headerLabel));
+
+    QStringList metaLines;
+    if (!title.isEmpty())
+        metaLines << QStringLiteral("<b style=\"color:%1;\">%2</b>").arg(hex(p.fgBright), esc(title));
+    if (!loc.isEmpty()) {
+        QString locText = loc.value(QStringLiteral("name")).toString();
+        const QString city = loc.value(QStringLiteral("city")).toString();
+        const QString region = loc.value(QStringLiteral("region")).toString();
+        if (!city.isEmpty() && !region.isEmpty())
+            locText += QStringLiteral(" (%1, %2)").arg(city, region);
+        metaLines << QStringLiteral("<span style=\"color:%1;\">LOC:</span> %2").arg(hex(p.fgDim), esc(locText));
+    }
+    if (!wx.isEmpty() && wx.contains(QStringLiteral("temperature_f"))) {
+        const QString wxText = QStringLiteral("%1&deg;F (feels %2&deg;F) &middot; %3 &middot; %4% RH &middot; %5 mph")
+                                   .arg(QString::number(wx.value(QStringLiteral("temperature_f")).toDouble(), 'f', 1),
+                                        QString::number(wx.value(QStringLiteral("feels_like_f")).toDouble(), 'f', 1),
+                                        esc(wx.value(QStringLiteral("conditions")).toString()))
+                                   .arg(wx.value(QStringLiteral("humidity_pct")).toInt())
+                                   .arg(QString::number(wx.value(QStringLiteral("wind_mph")).toDouble(), 'f', 1));
+        metaLines << QStringLiteral("<span style=\"color:%1;\">WX:</span> %2").arg(hex(p.fgDim), wxText);
+    }
+    if (!moon.isEmpty() && !moon.value(QStringLiteral("phase")).toString().isEmpty()) {
+        const QString moonText = QStringLiteral("%1 &middot; %2% illuminated")
+                                     .arg(esc(moon.value(QStringLiteral("phase")).toString()))
+                                     .arg(moon.value(QStringLiteral("illumination_pct")).toInt());
+        metaLines << QStringLiteral("<span style=\"color:%1;\">MOON:</span> %2").arg(hex(p.fgDim), moonText);
+    }
+    if (!tags.isEmpty()) {
+        QStringList rendered;
+        for (const QString &t : tags)
+            rendered << (QStringLiteral("#") + esc(t));
+        metaLines << QStringLiteral("<span style=\"color:%1;\">TAGS:</span> %2").arg(hex(p.fgDim), rendered.join(QStringLiteral(" ")));
+    }
+    if (!metaLines.isEmpty()) {
+        rows << QStringLiteral("<tr><td style=\"padding:6px 10px; color:%1; font-size:%2px; line-height:135%;\">%3</td></tr>")
+                    .arg(hex(p.fg))
+                    .arg(qMax(11, fontSize - 1))
+                    .arg(metaLines.join(QStringLiteral("<br/>")));
+    }
+
+    return QStringLiteral("<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin-top:4px; margin-bottom:12px; border:1px solid %1; background-color:%2;\">%3</table>")
+        .arg(hex(p.border), hex(p.codeBg), rows.join(QString()));
+}
+
 } // namespace
 
 QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, int fontSize,
@@ -386,7 +450,11 @@ QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, i
     QString normalized = markdown;
     normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     normalized.replace(QChar('\r'), QChar('\n'));
-    const QStringList lines = normalized.split(QChar('\n'));
+
+    QString frontMatterRaw;
+    QString bodyMarkdown = normalized;
+    const bool hasFrontMatter = JournalService::splitFrontMatter(normalized, &frontMatterRaw, &bodyMarkdown);
+    const QStringList lines = bodyMarkdown.split(QChar('\n'));
 
     // First pass: gather footnote definitions so inline refs know them.
     QHash<QString, QString> footnotes;
@@ -406,6 +474,9 @@ QString MarkdownRenderer::render(const QString &markdown, const PipPalette &p, i
     html += QStringLiteral("<html><body style=\"background-color:%1; color:%2; font-family:monospace; font-size:%3px; margin:0; padding:0;\">")
                 .arg(hex(p.screenBg), hex(p.fg))
                 .arg(fontSize);
+
+    if (hasFrontMatter)
+        html += renderFrontMatterCard(JournalService::parseFrontMatterSummary(normalized), p, fontSize);
 
     static const QRegularExpression headingRe(QStringLiteral("^(#{1,6})\\s+(.*)$"));
     static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```|~~~)\\s*([^\\s`~]*)"));
@@ -908,6 +979,10 @@ QString serializeTableFrame(QTextTable *table, const QString &baseDir, const Pip
                 return formatImageMarkdown(alt, src, baseDir);
             }
             const QString row0 = cellPlainText(table->cellAt(0, 0)).trimmed();
+            // Skip Pip-Boy YAML frontmatter telemetry card (Backend reattaches the
+            // original frontmatter verbatim on preview edits).
+            if (row0.startsWith(QStringLiteral("[ ENTRY //")) && row0.endsWith(QStringLiteral("]")))
+                return {};
             const auto lm = langHeaderRe.match(row0);
             if (lm.hasMatch()) {
                 const QString lang = lm.captured(1).toLower();

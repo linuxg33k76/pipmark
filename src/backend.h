@@ -13,6 +13,7 @@
 
 class FilePicker;
 class FolderManager;
+class JournalService;
 class MarkdownHighlighter;
 class Proofreader;
 class Theme;
@@ -48,6 +49,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString defaultSaveDir READ defaultSaveDir WRITE setDefaultSaveDir NOTIFY settingsChanged)
     Q_PROPERTY(QString defaultSaveDirDisplay READ defaultSaveDirDisplay NOTIFY settingsChanged)
     Q_PROPERTY(QObject *folderManager READ folderManagerObject CONSTANT)
+    Q_PROPERTY(QObject *journalService READ journalServiceObject CONSTANT)
     Q_PROPERTY(bool leftNavVisible READ leftNavVisible WRITE setLeftNavVisible NOTIFY leftNavChanged)
     Q_PROPERTY(int leftNavWidth READ leftNavWidth WRITE setLeftNavWidth NOTIFY leftNavChanged)
     Q_PROPERTY(int previewWidth READ previewWidth WRITE setPreviewWidth NOTIFY settingsChanged)
@@ -110,6 +112,8 @@ public:
     QString defaultSaveDirDisplay() const;
     FolderManager *folderManager() const { return m_folderManager; }
     QObject *folderManagerObject() const;
+    JournalService *journalService() const { return m_journalService; }
+    QObject *journalServiceObject() const;
     bool leftNavVisible() const { return m_leftNavVisible; }
     int leftNavWidth() const { return m_leftNavWidth; }
     int previewWidth() const { return m_previewWidth; }
@@ -156,6 +160,9 @@ public:
     void setLeftNavWidth(int width);
     Q_INVOKABLE void requestOpenFolder();
     Q_INVOKABLE bool openFolderPath(const QString &path);
+    Q_INVOKABLE QVariantMap currentFrontMatterSummary() const;
+    Q_INVOKABLE void applyJournalMetadata(const QVariantMap &meta);
+    Q_INVOKABLE void refreshJournalPlaces();
     Q_INVOKABLE bool isTextFilePath(const QString &path) const;
     Q_INVOKABLE void notifyStatus(const QString &message, bool isError = false);
     void setPreviewWidth(int width);
@@ -284,6 +291,8 @@ private:
     FilePicker *m_filePicker = nullptr;
     Proofreader *m_proofreader = nullptr;
     FolderManager *m_folderManager = nullptr;
+    JournalService *m_journalService = nullptr;
+    QString m_pendingWeatherEntryPath;
     bool m_persistSettings = true;
     enum class FolderPickerPurpose { DefaultSaveDir, WorkspaceFolder, AssetsFolder };
     FolderPickerPurpose m_folderPickerPurpose = FolderPickerPurpose::DefaultSaveDir;
