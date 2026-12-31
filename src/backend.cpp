@@ -145,8 +145,8 @@ PipPalette makeOmarchyPalette(const Theme *theme) {
 }
 
 QStringList paletteOrder() {
-    return {QStringLiteral("green"), QStringLiteral("amber"), QStringLiteral("blue"),
-            QStringLiteral("white"), QStringLiteral("omarchy")};
+    return {QStringLiteral("omarchy"), QStringLiteral("green"), QStringLiteral("amber"),
+            QStringLiteral("blue"), QStringLiteral("white")};
 }
 
 void expandToLineRange(const QString &text, int selStart, int selEnd, int *lineStart, int *lineEnd) {
@@ -398,7 +398,7 @@ void Backend::setViewMode(int mode) {
 }
 
 void Backend::setPaletteId(const QString &id) {
-    const QString target = paletteOrder().contains(id) ? id : QStringLiteral("green");
+    const QString target = paletteOrder().contains(id) ? id : QStringLiteral("omarchy");
     if (m_paletteId == target)
         return;
     m_paletteId = target;
@@ -1066,9 +1066,9 @@ void Backend::loadSettings() {
         return;
     QSettings settings(QStringLiteral("omarchy"), QStringLiteral("pipmark"));
     m_viewMode = qBound(0, settings.value(QStringLiteral("viewMode"), SplitView).toInt(), 2);
-    m_paletteId = settings.value(QStringLiteral("paletteId"), QStringLiteral("green")).toString();
+    m_paletteId = settings.value(QStringLiteral("paletteId"), QStringLiteral("omarchy")).toString();
     if (!paletteOrder().contains(m_paletteId))
-        m_paletteId = QStringLiteral("green");
+        m_paletteId = QStringLiteral("omarchy");
     m_scanlinesEnabled = settings.value(QStringLiteral("scanlines"), true).toBool();
     m_scrollSyncEnabled = settings.value(QStringLiteral("scrollSync"), true).toBool();
     double rawSpeed = settings.value(QStringLiteral("scrollSpeed"), 1.5).toDouble();

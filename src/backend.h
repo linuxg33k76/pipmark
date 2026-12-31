@@ -237,7 +237,7 @@ private:
 
     int m_viewMode = SplitView;
     PipPalette m_palette;
-    QString m_paletteId = QStringLiteral("green");
+    QString m_paletteId = QStringLiteral("omarchy");
     bool m_scanlinesEnabled = true;
     bool m_scrollSyncEnabled = true;
     double m_scrollSpeed = 1.5;

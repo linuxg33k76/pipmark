@@ -315,10 +315,7 @@ private slots:
         Theme theme(dir.path());
         Backend backend(&theme, nullptr, false);
 
-        QCOMPARE(backend.paletteId(), QString("green"));
-        backend.cyclePalette();
-        QCOMPARE(backend.paletteId(), QString("amber"));
-        backend.setPaletteId("omarchy");
+        QCOMPARE(backend.paletteId(), QString("omarchy"));
         const QVariantMap map = backend.paletteMap();
         QCOMPARE(map.value("screenBg").value<QColor>(), QColor("#fafafa"));
         QCOMPARE(map.value("accent").value<QColor>(), QColor("#112233"));
@@ -326,6 +323,10 @@ private slots:
         QVERIFY(map.value("onError").value<QColor>().isValid());
         QVERIFY(map.value("warning").value<QColor>().isValid());
         QVERIFY(map.value("success").value<QColor>().isValid());
+        backend.cyclePalette();
+        QCOMPARE(backend.paletteId(), QString("green"));
+        backend.cyclePalette();
+        QCOMPARE(backend.paletteId(), QString("amber"));
     }
 
     void builtinPalettesMeetWcagAaContrast() {
@@ -792,9 +793,10 @@ private slots:
         QTRY_COMPARE(backend.text(), QString("**bold text**"));
         QVERIFY(backend.renderedHtml().contains("bold text"));
 
-        // Cycle palette.
+        // Cycle palette (default is omarchy -> green).
+        QCOMPARE(backend.paletteId(), QString("omarchy"));
         QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
-        QTRY_COMPARE(backend.paletteId(), QString("amber"));
+        QTRY_COMPARE(backend.paletteId(), QString("green"));
 
         // Adding newlines past the bottom of the editor scrolls the cursor into view.
         auto *editorFlick = item(window->contentItem(), "editorFlick");
