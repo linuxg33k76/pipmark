@@ -895,10 +895,10 @@ Popup {
                         visible: backend.updateManager.updateAvailable && !backend.updateManager.restartRequired
                         text: backend.updateManager.updating ? qsTr("UPDATING...") : qsTr("UPDATE NOW")
                         enabled: backend.updateManager.canApplyUpdate
-                        fgColor: root.themeColors.accentFg
-                        bgColor: root.themeColors.accent
-                        activeBg: root.themeColors.fgBright
-                        activeFg: root.themeColors.screenBg
+                        fgColor: root.themeColors.accent
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.accent
+                        activeFg: root.themeColors.accentFg
                         borderColor: root.themeColors.accent
                         cornerRadius: root.cornerRadius
                         fontFamily: root.fontFamily
@@ -909,10 +909,10 @@ Popup {
                         objectName: "restartUpdateButton"
                         visible: backend.updateManager.restartRequired
                         text: qsTr("RESTART")
-                        fgColor: root.themeColors.accentFg
-                        bgColor: root.themeColors.accent
-                        activeBg: root.themeColors.fgBright
-                        activeFg: root.themeColors.screenBg
+                        fgColor: root.themeColors.accent
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.accent
+                        activeFg: root.themeColors.accentFg
                         borderColor: root.themeColors.accent
                         cornerRadius: root.cornerRadius
                         fontFamily: root.fontFamily

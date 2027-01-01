@@ -235,10 +235,19 @@ public:
     Q_INVOKABLE QVariantMap computeFormatEdit(const QString &action, const QString &rawText,
                                               int selStart, int selEnd) const;
 
-    // Find operations.
+    // Find & replace operations.
     Q_INVOKABLE QVariantMap updateFind(const QString &query, bool caseSensitive, int fromPos = 0);
     Q_INVOKABLE QVariantMap findNext(const QString &query, bool caseSensitive, int afterPos);
     Q_INVOKABLE QVariantMap findPrev(const QString &query, bool caseSensitive, int beforePos);
+    Q_INVOKABLE QVariantMap replaceOne(const QString &query, const QString &replacement,
+                                       bool caseSensitive, int selStart, int selEnd);
+    Q_INVOKABLE QVariantMap replaceAll(const QString &query, const QString &replacement,
+                                       bool caseSensitive);
+    // Applies a replacement inside a single QTextCursor edit block so Qt's native
+    // undo stack reverses the entire change with one Ctrl+Z.
+    Q_INVOKABLE bool applyTextEdit(QObject *quickTextDocument, int start, int end,
+                                   const QString &replacement);
+    void setSettingsFileForTesting(const QString &path);
 
     // Used when saving/opening after an unsaved-changes confirmation dialog.
     void loadInitialFile(const QString &path);
@@ -342,6 +351,7 @@ private:
 
     QString m_lastQuery;
     bool m_lastCaseSensitive = false;
+    QString m_settingsFileOverride;
     QList<int> m_matches;
     int m_currentMatchIndex = -1;
     bool m_pendingSaveAndAction = false;

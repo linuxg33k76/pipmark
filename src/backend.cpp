@@ -2088,11 +2088,122 @@ QVariantMap Backend::findPrev(const QString &query, bool caseSensitive, int befo
     return matchResult(prev);
 }
 
+QVariantMap Backend::replaceOne(const QString &query, const QString &replacement,
+                                bool caseSensitive, int selStart, int selEnd) {
+    if (query.isEmpty())
+        return {{QStringLiteral("replaced"), false}, {QStringLiteral("found"), false}};
+
+    const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    const int s = qBound(0, qMin(selStart, selEnd), m_text.size());
+    const int e = qBound(0, qMax(selStart, selEnd), m_text.size());
+
+    if (e - s == query.size() && m_text.mid(s, query.size()).compare(query, cs) == 0) {
+        setStatus(tr("Replaced 1 occurrence"));
+        return {
+            {QStringLiteral("replaced"), true},
+            {QStringLiteral("start"), s},
+            {QStringLiteral("end"), e},
+            {QStringLiteral("replacement"), replacement},
+            {QStringLiteral("nextFrom"), s + replacement.size()},
+        };
+    }
+
+    const QVariantMap match = updateFind(query, caseSensitive, s);
+    return {
+        {QStringLiteral("replaced"), false},
+        {QStringLiteral("found"), match.value(QStringLiteral("found")).toBool()},
+        {QStringLiteral("start"), match.value(QStringLiteral("start")).toInt()},
+        {QStringLiteral("end"), match.value(QStringLiteral("end")).toInt()},
+    };
+}
+
+QVariantMap Backend::replaceAll(const QString &query, const QString &replacement,
+                                bool caseSensitive) {
+    if (query.isEmpty())
+        return {{QStringLiteral("count"), 0}};
+
+    const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    QList<int> hits;
+    int pos = 0;
+    while ((pos = m_text.indexOf(query, pos, cs)) >= 0) {
+        hits.append(pos);
+        pos += qMax(1, query.size());
+    }
+    if (hits.isEmpty()) {
+        setStatus(tr("No matches found"));
+        return {{QStringLiteral("count"), 0}};
+    }
+
+    // Build a single minimal span [spanStart, spanEnd) so QML's native undo stack
+    // reverses the entire Replace All with one Ctrl+Z.
+    const int spanStart = hits.first();
+    const int spanEnd = hits.last() + query.size();
+    QString spanReplacement;
+    spanReplacement.reserve((spanEnd - spanStart)
+                            + hits.size() * qMax(0, replacement.size() - query.size()));
+    int cursor = spanStart;
+    for (int hit : hits) {
+        if (hit > cursor)
+            spanReplacement.append(QStringView(m_text).mid(cursor, hit - cursor));
+        spanReplacement.append(replacement);
+        cursor = hit + query.size();
+    }
+
+    setStatus(tr("Replaced %Ln occurrence(s)", "", hits.size()));
+    return {
+        {QStringLiteral("count"), hits.size()},
+        {QStringLiteral("start"), spanStart},
+        {QStringLiteral("end"), spanEnd},
+        {QStringLiteral("replacement"), spanReplacement},
+    };
+}
+
+bool Backend::applyTextEdit(QObject *quickTextDocument, int start, int end,
+                            const QString &replacement) {
+    auto *quickDoc = qobject_cast<QQuickTextDocument *>(quickTextDocument);
+    if (!quickDoc || !quickDoc->textDocument())
+        return false;
+    QTextDocument *doc = quickDoc->textDocument();
+    const int maxPos = qMax(0, doc->characterCount() - 1);
+    const int s = qBound(0, qMin(start, end), maxPos);
+    const int e = qBound(0, qMax(start, end), maxPos);
+    QTextCursor cursor(doc);
+    cursor.beginEditBlock();
+    cursor.setPosition(s);
+    cursor.setPosition(e, QTextCursor::KeepAnchor);
+    cursor.insertText(replacement);
+    cursor.endEditBlock();
+    return true;
+}
+
+void Backend::setSettingsFileForTesting(const QString &path) {
+    m_settingsFileOverride = path;
+    loadSettings();
+    if (m_loadDemoOnStartup) {
+        loadSampleDocument();
+    } else {
+        m_filePath.clear();
+        m_defaultFileName = defaultNewFileName();
+        m_text.clear();
+        m_savedText.clear();
+        m_lastModified = false;
+        emit fileChanged();
+        emit textChanged();
+        emit documentReplaced();
+        emit modifiedChanged();
+        recomputeStats();
+        recomputePreview();
+    }
+    emit settingsChanged();
+}
+
 void Backend::loadSettings() {
     m_defaultSaveDir = defaultSaveDirectoryPath();
-    if (!m_persistSettings)
+    if (!m_persistSettings && m_settingsFileOverride.isEmpty())
         return;
-    QSettings settings(QStringLiteral("omarchy"), QStringLiteral("pipmark"));
+    QSettings settings = m_settingsFileOverride.isEmpty()
+        ? QSettings(QStringLiteral("omarchy"), QStringLiteral("pipmark"))
+        : QSettings(m_settingsFileOverride, QSettings::IniFormat);
     m_viewMode = qBound(0, settings.value(QStringLiteral("viewMode"), SplitView).toInt(), 2);
     m_paletteId = settings.value(QStringLiteral("paletteId"), QStringLiteral("omarchy")).toString();
     if (!paletteOrder().contains(m_paletteId))
@@ -2125,9 +2236,11 @@ void Backend::loadSettings() {
 }
 
 void Backend::saveSettings() {
-    if (!m_persistSettings)
+    if (!m_persistSettings && m_settingsFileOverride.isEmpty())
         return;
-    QSettings settings(QStringLiteral("omarchy"), QStringLiteral("pipmark"));
+    QSettings settings = m_settingsFileOverride.isEmpty()
+        ? QSettings(QStringLiteral("omarchy"), QStringLiteral("pipmark"))
+        : QSettings(m_settingsFileOverride, QSettings::IniFormat);
     settings.setValue(QStringLiteral("viewMode"), m_viewMode);
     settings.setValue(QStringLiteral("paletteId"), m_paletteId);
     settings.setValue(QStringLiteral("scanlines"), m_scanlinesEnabled);

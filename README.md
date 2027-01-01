@@ -30,6 +30,7 @@ A Fallout Pip-Boy styled Markdown text editor with a live split view and a right
 | `Ctrl+Shift+E` | Toggle (collapse/expand) left nav drawer |
 | `Ctrl+Shift+S` | Save file as… |
 | `Ctrl+F` (`F3` / `Shift+F3`) | Find in document (next / previous) |
+| `Ctrl+R` | Find and replace |
 | `Ctrl+B` / `Ctrl+I` | Bold / Italic selection |
 | `Ctrl+Shift+X` | Strikethrough selection |
 | `` Ctrl+` `` | Inline code selection |

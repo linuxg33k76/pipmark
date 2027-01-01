@@ -38,6 +38,7 @@ Popup {
         { key: "Ctrl+Shift+E", desc: qsTr("Toggle left nav drawer") },
         { key: "Ctrl+Shift+S", desc: qsTr("Save file as...") },
         { key: "Ctrl+F",       desc: qsTr("Find in document") },
+        { key: "Ctrl+R",       desc: qsTr("Find and replace") },
         { key: "Ctrl+B / I",   desc: qsTr("Bold / Italic selection") },
         { key: "Ctrl+Shift+X", desc: qsTr("Strikethrough selection") },
         { key: "Ctrl+`",       desc: qsTr("Inline code selection") },

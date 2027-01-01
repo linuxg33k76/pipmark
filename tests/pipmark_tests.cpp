@@ -1797,26 +1797,124 @@ private slots:
 
     void loadDemoOnStartupSettingStartsBlankWhenDisabled() {
         QTemporaryDir dir;
-        const auto oldFormat = QSettings::defaultFormat();
-        QSettings::setDefaultFormat(QSettings::IniFormat);
-        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+        const QString iniPath = dir.filePath("pipmark.ini");
 
         {
-            Backend b(nullptr, nullptr, true);
-            b.setAutoUpdateCheckEnabled(false);
+            Backend b(nullptr, nullptr, false);
+            b.setSettingsFileForTesting(iniPath);
             QVERIFY(b.loadDemoOnStartup());
             QVERIFY(b.text().contains("VAULT-TEC FIELD LOG"));
             b.setLoadDemoOnStartup(false);
             QVERIFY(!b.loadDemoOnStartup());
         }
         {
-            Backend b2(nullptr, nullptr, true);
+            Backend b2(nullptr, nullptr, false);
+            b2.setSettingsFileForTesting(iniPath);
             QVERIFY(!b2.loadDemoOnStartup());
             QVERIFY(b2.text().isEmpty());
             QVERIFY(!b2.modified());
         }
+    }
 
-        QSettings::setDefaultFormat(oldFormat);
+    void findAndReplaceAndCtrlRWork() {
+        Backend backend(nullptr, nullptr, false);
+        backend.updateTextFromEditor(QStringLiteral("alpha Beta ALPHA alpha\n"));
+
+        // Case-insensitive replaceOne when selection is not on a match selects the first hit.
+        const QVariantMap first = backend.replaceOne(QStringLiteral("alpha"), QStringLiteral("omega"), false, 0, 0);
+        QVERIFY(!first.value("replaced").toBool());
+        QVERIFY(first.value("found").toBool());
+        QCOMPARE(first.value("start").toInt(), 0);
+        QCOMPARE(first.value("end").toInt(), 5);
+
+        // Case-sensitive replaceOne rejects mismatched case selection.
+        const QVariantMap miss = backend.replaceOne(QStringLiteral("ALPHA"), QStringLiteral("omega"), true, 0, 5);
+        QVERIFY(!miss.value("replaced").toBool());
+        QVERIFY(miss.value("found").toBool());
+        QCOMPARE(miss.value("start").toInt(), 11);
+
+        // Exact selection replaces the single match.
+        const QVariantMap hit = backend.replaceOne(QStringLiteral("ALPHA"), QStringLiteral("OMEGA"), true, 11, 16);
+        QVERIFY(hit.value("replaced").toBool());
+        QCOMPARE(hit.value("replacement").toString(), QString("OMEGA"));
+        QCOMPARE(hit.value("nextFrom").toInt(), 16);
+
+        // replaceAll builds one minimal undoable span covering all matches.
+        const QVariantMap all = backend.replaceAll(QStringLiteral("alpha"), QStringLiteral("X"), false);
+        QCOMPARE(all.value("count").toInt(), 3);
+        QCOMPARE(all.value("start").toInt(), 0);
+        QCOMPARE(all.value("end").toInt(), 22);
+        QCOMPARE(all.value("replacement").toString(), QString("X Beta X X"));
+        QVERIFY(backend.statusMessage().contains("3"));
+
+        // Verify Ctrl+R shortcut opens the Replace row and replaces in the real QML window.
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend uiBackend(&theme, nullptr, false);
+        uiBackend.updateTextFromEditor(QStringLiteral("foo bar foo baz foo\n"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        QObject::connect(&engine, &QQmlEngine::warnings, &engine, [&](const QList<QQmlError> &list) {
+            for (const QQmlError &e : list)
+                warnings << e.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &uiBackend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        QVERIFY(window);
+        window->resize(1180, 760);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *editor = item(window->contentItem(), "markdownEditor");
+        QVERIFY(editor);
+        editor->forceActiveFocus();
+
+        QTest::keyClick(window, Qt::Key_R, Qt::ControlModifier);
+        auto *findBar = item(window->contentItem(), "findBar");
+        auto *replaceRow = item(window->contentItem(), "replaceRow");
+        auto *findInput = item(window->contentItem(), "findInput");
+        auto *replaceInput = item(window->contentItem(), "replaceInput");
+        auto *replaceOneBtn = item(window->contentItem(), "replaceOneButton");
+        auto *replaceAllBtn = item(window->contentItem(), "replaceAllButton");
+        QVERIFY(findBar && replaceRow && findInput && replaceInput && replaceOneBtn && replaceAllBtn);
+        QTRY_VERIFY(findBar->isVisible());
+        QTRY_VERIFY(replaceRow->isVisible());
+
+        findInput->setProperty("text", QString("foo"));
+        replaceInput->setProperty("text", QString("qux"));
+        QTRY_COMPARE(uiBackend.matchCount(), 3);
+
+        // Click REPLACE to change first match, then REPLACE ALL for the remaining two.
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          replaceOneBtn->mapToScene(QPointF(replaceOneBtn->width() / 2, replaceOneBtn->height() / 2)).toPoint());
+        QTRY_COMPARE(uiBackend.text(), QString("qux bar foo baz foo\n"));
+        QTRY_COMPARE(uiBackend.matchCount(), 2);
+
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          replaceAllBtn->mapToScene(QPointF(replaceAllBtn->width() / 2, replaceAllBtn->height() / 2)).toPoint());
+        QTRY_COMPARE(uiBackend.text(), QString("qux bar qux baz qux\n"));
+        QTRY_COMPARE(uiBackend.matchCount(), 0);
+
+        // Single Ctrl+Z undoes Replace All cleanly.
+        editor->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(uiBackend.text(), QString("qux bar foo baz foo\n"));
+
+        // Escape closes both Find and Replace rows.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!findBar->isVisible());
+        QTRY_VERIFY(!replaceRow->isVisible());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
     }
 };
 

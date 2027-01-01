@@ -35,6 +35,7 @@ ApplicationWindow {
     property bool syncingPreview: false
     property string activePane: "edit"
     property bool findOpen: false
+    property bool replaceOpen: false
     property bool findCaseSensitive: false
     property bool proofPanelOpen: false
     // Only auto-scroll to keep the cursor visible after edits or explicit
@@ -253,7 +254,14 @@ ApplicationWindow {
         fm.gitPushOnly()
     }
 
+    function prefillFindFromSelection() {
+        const sel = editor.selectedText
+        if (sel.length > 0 && sel.indexOf("\n") < 0 && sel.indexOf("\u2029") < 0)
+            findInput.text = sel
+    }
+
     function openFind() {
+        prefillFindFromSelection()
         findOpen = true
         findInput.forceActiveFocus()
         findInput.selectAll()
@@ -261,8 +269,22 @@ ApplicationWindow {
             runFindUpdate()
     }
 
+    function openReplace() {
+        prefillFindFromSelection()
+        findOpen = true
+        replaceOpen = true
+        if (findInput.text !== "") {
+            runFindUpdate()
+            replaceInput.forceActiveFocus()
+            replaceInput.selectAll()
+        } else {
+            findInput.forceActiveFocus()
+        }
+    }
+
     function closeFind() {
         findOpen = false
+        replaceOpen = false
         editor.forceActiveFocus()
     }
 
@@ -287,6 +309,43 @@ ApplicationWindow {
         if (res.found) {
             editor.select(res.start, res.end)
             scrollCursorIntoView()
+        }
+    }
+
+    function runReplaceOne() {
+        if (findInput.text === "")
+            return
+        const res = backend.replaceOne(findInput.text, replaceInput.text, findCaseSensitive,
+                                       editor.selectionStart, editor.selectionEnd)
+        if (res.replaced) {
+            backend.applyTextEdit(editor.textDocument, res.start, res.end, res.replacement)
+            const next = backend.updateFind(findInput.text, findCaseSensitive, res.nextFrom)
+            if (next.found) {
+                editor.select(next.start, next.end)
+                scrollCursorIntoView()
+            } else {
+                editor.cursorPosition = res.nextFrom
+            }
+            if (backend.viewMode === 2)
+                win.syncPreviewFromBackend(true)
+            updateCursorStats()
+        } else if (res.found) {
+            editor.select(res.start, res.end)
+            scrollCursorIntoView()
+        }
+    }
+
+    function runReplaceAll() {
+        if (findInput.text === "")
+            return
+        const res = backend.replaceAll(findInput.text, replaceInput.text, findCaseSensitive)
+        if (res.count > 0) {
+            backend.applyTextEdit(editor.textDocument, res.start, res.end, res.replacement)
+            editor.cursorPosition = res.start
+            backend.updateFind(findInput.text, findCaseSensitive, 0)
+            if (backend.viewMode === 2)
+                win.syncPreviewFromBackend(true)
+            updateCursorStats()
         }
     }
 
@@ -448,6 +507,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: backend.saveAs() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.requestGuardedAction("quit") }
     Shortcut { sequence: "Ctrl+F"; onActivated: win.openFind() }
+    Shortcut { sequence: "Ctrl+R"; onActivated: win.openReplace() }
     Shortcut { sequence: "F3"; enabled: win.findOpen; onActivated: win.runFindNext() }
     Shortcut { sequence: "Shift+F3"; enabled: win.findOpen; onActivated: win.runFindPrev() }
     Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !settingsDialog.opened && !dictionaryDialog.opened && !unsavedDialog.opened && !gitCommitDialog.opened && !assetsDirDialog.opened; onActivated: win.closeFind() }
@@ -772,11 +832,13 @@ ApplicationWindow {
                     }
                 }
 
-                // === FIND BAR (COLLAPSIBLE) ===
+                // === FIND & REPLACE BAR (COLLAPSIBLE) ===
                 Rectangle {
+                    id: findBar
+                    objectName: "findBar"
                     visible: win.findOpen
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 38
+                    Layout.preferredHeight: findReplaceColumn.implicitHeight + 12
                     color: p.codeBg
 
                     Rectangle {
@@ -787,114 +849,219 @@ ApplicationWindow {
                         color: p.border
                     }
 
-                    RowLayout {
+                    ColumnLayout {
+                        id: findReplaceColumn
                         anchors.fill: parent
                         anchors.leftMargin: 12
                         anchors.rightMargin: 12
-                        spacing: 8
+                        anchors.topMargin: 6
+                        anchors.bottomMargin: 6
+                        spacing: 6
 
-                        Text {
-                            text: qsTr("FIND:")
-                            color: p.accent
-                            font.family: win.monoFont
-                            font.pixelSize: 11
-                            font.bold: true
-                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
 
-                        Rectangle {
-                            Layout.preferredWidth: 260
-                            Layout.preferredHeight: 26
-                            color: p.screenBg
-                            border.color: findInput.activeFocus ? p.borderBright : p.border
-                            border.width: 1
-
-                            TextInput {
-                                id: findInput
-                                objectName: "findInput"
-                                Accessible.role: Accessible.EditableText
-                                Accessible.name: qsTr("Find in document")
-                                anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                verticalAlignment: TextInput.AlignVCenter
-                                color: p.fgBright
-                                selectionColor: p.selectionBg
-                                selectedTextColor: p.fgBright
+                            Text {
+                                text: qsTr("FIND:")
+                                color: p.accent
                                 font.family: win.monoFont
-                                font.pixelSize: 12
-                                clip: true
-                                onTextChanged: win.runFindUpdate()
-                                Keys.onReturnPressed: function(event) {
-                                    if (event.modifiers & Qt.ShiftModifier)
-                                        win.runFindPrev()
-                                    else
-                                        win.runFindNext()
+                                font.pixelSize: 11
+                                font.bold: true
+                                Layout.preferredWidth: 62
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: 210
+                                Layout.minimumWidth: 120
+                                Layout.preferredHeight: 26
+                                color: p.screenBg
+                                border.color: findInput.activeFocus ? p.borderBright : p.border
+                                border.width: 1
+
+                                TextInput {
+                                    id: findInput
+                                    objectName: "findInput"
+                                    Accessible.role: Accessible.EditableText
+                                    Accessible.name: qsTr("Find in document")
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: p.fgBright
+                                    selectionColor: p.selectionBg
+                                    selectedTextColor: p.fgBright
+                                    font.family: win.monoFont
+                                    font.pixelSize: 12
+                                    clip: true
+                                    onTextChanged: win.runFindUpdate()
+                                    Keys.onReturnPressed: function(event) {
+                                        if (event.modifiers & Qt.ShiftModifier)
+                                            win.runFindPrev()
+                                        else
+                                            win.runFindNext()
+                                    }
+                                    Keys.onEscapePressed: win.closeFind()
                                 }
-                                Keys.onEscapePressed: win.closeFind()
+                            }
+
+                            Text {
+                                text: findInput.text === ""
+                                      ? qsTr("0 / 0")
+                                      : (backend.matchCount === 0
+                                         ? qsTr("NO MATCH")
+                                         : "%1 / %2".arg(backend.currentMatchIndex + 1).arg(backend.matchCount))
+                                color: backend.matchCount === 0 && findInput.text !== "" ? p.accent : p.fgDim
+                                font.family: win.monoFont
+                                font.pixelSize: 11
+                                Layout.minimumWidth: 68
+                            }
+
+                            PipButton {
+                                text: "Aa"
+                                active: win.findCaseSensitive
+                                fgColor: p.fg
+                                activeBg: p.accent
+                                activeFg: p.accentFg
+                                borderColor: p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                toolTipText: qsTr("Match case")
+                                onClicked: {
+                                    win.findCaseSensitive = !win.findCaseSensitive
+                                    win.runFindUpdate()
+                                }
+                            }
+
+                            PipButton {
+                                text: qsTr("PREV")
+                                fgColor: p.fg
+                                activeBg: p.fg
+                                activeFg: p.screenBg
+                                borderColor: p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: win.runFindPrev()
+                            }
+
+                            PipButton {
+                                text: qsTr("NEXT")
+                                fgColor: p.fg
+                                activeBg: p.fg
+                                activeFg: p.screenBg
+                                borderColor: p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: win.runFindNext()
+                            }
+
+                            PipButton {
+                                objectName: "toggleReplaceButton"
+                                text: qsTr("REPLACE")
+                                active: win.replaceOpen
+                                fgColor: p.fg
+                                activeBg: p.accent
+                                activeFg: p.accentFg
+                                borderColor: p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                toolTipText: qsTr("Toggle replace (Ctrl+R)")
+                                onClicked: {
+                                    win.replaceOpen = !win.replaceOpen
+                                    if (win.replaceOpen) {
+                                        replaceInput.forceActiveFocus()
+                                        replaceInput.selectAll()
+                                    }
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            PipButton {
+                                text: "×"
+                                fgColor: p.fgDim
+                                activeBg: p.accent
+                                activeFg: p.accentFg
+                                borderColor: p.border
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: win.closeFind()
                             }
                         }
 
-                        Text {
-                            text: findInput.text === ""
-                                  ? qsTr("0 / 0")
-                                  : (backend.matchCount === 0
-                                     ? qsTr("NO MATCH")
-                                     : "%1 / %2".arg(backend.currentMatchIndex + 1).arg(backend.matchCount))
-                            color: backend.matchCount === 0 && findInput.text !== "" ? p.accent : p.fgDim
-                            font.family: win.monoFont
-                            font.pixelSize: 11
-                            Layout.minimumWidth: 68
-                        }
+                        RowLayout {
+                            id: replaceRow
+                            objectName: "replaceRow"
+                            visible: win.replaceOpen
+                            Layout.fillWidth: true
+                            spacing: 8
 
-                        PipButton {
-                            text: "Aa"
-                            active: win.findCaseSensitive
-                            fgColor: p.fg
-                            activeBg: p.accent
-                            activeFg: p.accentFg
-                            borderColor: p.border
-                            cornerRadius: theme.radius
-                            fontFamily: win.monoFont
-                            toolTipText: qsTr("Match case")
-                            onClicked: {
-                                win.findCaseSensitive = !win.findCaseSensitive
-                                win.runFindUpdate()
+                            Text {
+                                text: qsTr("REPLACE:")
+                                color: p.accent
+                                font.family: win.monoFont
+                                font.pixelSize: 11
+                                font.bold: true
+                                Layout.preferredWidth: 62
                             }
-                        }
 
-                        PipButton {
-                            text: qsTr("PREV")
-                            fgColor: p.fg
-                            activeBg: p.fg
-                            activeFg: p.screenBg
-                            borderColor: p.border
-                            cornerRadius: theme.radius
-                            fontFamily: win.monoFont
-                            onClicked: win.runFindPrev()
-                        }
+                            Rectangle {
+                                Layout.preferredWidth: 210
+                                Layout.minimumWidth: 120
+                                Layout.preferredHeight: 26
+                                color: p.screenBg
+                                border.color: replaceInput.activeFocus ? p.borderBright : p.border
+                                border.width: 1
 
-                        PipButton {
-                            text: qsTr("NEXT")
-                            fgColor: p.fg
-                            activeBg: p.fg
-                            activeFg: p.screenBg
-                            borderColor: p.border
-                            cornerRadius: theme.radius
-                            fontFamily: win.monoFont
-                            onClicked: win.runFindNext()
-                        }
+                                TextInput {
+                                    id: replaceInput
+                                    objectName: "replaceInput"
+                                    Accessible.role: Accessible.EditableText
+                                    Accessible.name: qsTr("Replace with")
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: p.fgBright
+                                    selectionColor: p.selectionBg
+                                    selectedTextColor: p.fgBright
+                                    font.family: win.monoFont
+                                    font.pixelSize: 12
+                                    clip: true
+                                    Keys.onReturnPressed: win.runReplaceOne()
+                                    Keys.onEscapePressed: win.closeFind()
+                                }
+                            }
 
-                        Item { Layout.fillWidth: true }
+                            PipButton {
+                                objectName: "replaceOneButton"
+                                text: qsTr("REPLACE")
+                                enabled: findInput.text !== "" && backend.matchCount > 0
+                                fgColor: p.fgBright
+                                bgColor: p.screenBg
+                                activeBg: p.fg
+                                activeFg: p.screenBg
+                                borderColor: p.borderBright
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: win.runReplaceOne()
+                            }
 
-                        PipButton {
-                            text: "×"
-                            fgColor: p.fgDim
-                            activeBg: p.accent
-                            activeFg: p.accentFg
-                            borderColor: p.border
-                            cornerRadius: theme.radius
-                            fontFamily: win.monoFont
-                            onClicked: win.closeFind()
+                            PipButton {
+                                objectName: "replaceAllButton"
+                                text: qsTr("REPLACE ALL")
+                                enabled: findInput.text !== "" && backend.matchCount > 0
+                                fgColor: p.accent
+                                bgColor: p.screenBg
+                                activeBg: p.accent
+                                activeFg: p.accentFg
+                                borderColor: p.accent
+                                cornerRadius: theme.radius
+                                fontFamily: win.monoFont
+                                onClicked: win.runReplaceAll()
+                            }
+
+                            Item { Layout.fillWidth: true }
                         }
                     }
                 }
