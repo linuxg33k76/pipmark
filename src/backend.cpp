@@ -26,11 +26,11 @@
 
 #include "filepicker.h"
 #include "foldermanager.h"
-#include "journalservice.h"
 #include "markdownhighlighter.h"
 #include "portalfilepicker.h"
 #include "proofreader.h"
 #include "theme.h"
+#include "updatemanager.h"
 
 namespace {
 
@@ -304,7 +304,7 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QOb
     , m_filePicker(filePicker)
     , m_proofreader(proofreader)
     , m_folderManager(new FolderManager(this))
-    , m_journalService(new JournalService(this))
+    , m_updateManager(new UpdateManager({}, {}, this))
     , m_persistSettings(persistSettings) {
     if (!m_filePicker)
         m_filePicker = new PortalFilePicker(this);
@@ -330,15 +330,7 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QOb
             setDefaultSaveDir(url.toLocalFile());
     });
     connect(m_folderManager, &FolderManager::statusNotice, this, &Backend::setStatus);
-    connect(m_journalService, &JournalService::statusNotice, this, &Backend::setStatus);
-    connect(m_journalService, &JournalService::weatherUpdated, this, [this](const QVariantMap &wx) {
-        if (m_pendingWeatherEntryPath.isEmpty() || m_filePath != m_pendingWeatherEntryPath)
-            return;
-        m_pendingWeatherEntryPath.clear();
-        QVariantMap patch;
-        patch.insert(QStringLiteral("weather"), wx);
-        applyJournalMetadata(patch);
-    });
+    connect(m_updateManager, &UpdateManager::statusNotice, this, &Backend::setStatus);
     connect(m_folderManager, &FolderManager::gitPullSucceeded, this, [this](const QString &repoRoot) {
         if (m_filePath.isEmpty())
             return;
@@ -399,24 +391,30 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, bool persistSettings, QOb
 
     m_autosaveTimer.setInterval(m_autosaveDelaySeconds * 1000);
     refreshPalette();
-    loadSampleDocument();
+    if (m_loadDemoOnStartup) {
+        loadSampleDocument();
+    } else {
+        m_filePath.clear();
+        m_defaultFileName = defaultNewFileName();
+        m_text.clear();
+        m_savedText.clear();
+        m_lastModified = false;
+        recomputeStats();
+        recomputePreview();
+    }
+
+    if (m_persistSettings && m_autoUpdateCheckEnabled && m_updateManager->available()) {
+        QTimer::singleShot(3000, this, [this] {
+            if (m_autoUpdateCheckEnabled && m_updateManager)
+                m_updateManager->checkForUpdates(true);
+        });
+    }
 }
 
 Backend::~Backend() = default;
 
 QString Backend::defaultNewFileName(const QDateTime &timestamp) {
     return timestamp.toString(QStringLiteral("yyyy-MM-dd_HHmmss")) + QStringLiteral(".md");
-}
-
-QString Backend::journalEntryFileName(const QDateTime &timestamp) {
-    return timestamp.toString(QStringLiteral("yyyy-MM-dd-HHmmss")) + QStringLiteral(".md");
-}
-
-QString Backend::journalEntryDirectory(const QString &baseDir, const QDateTime &timestamp) {
-    return QDir::cleanPath(
-        QDir(baseDir).filePath(QStringLiteral("entries/%1/%2")
-                                   .arg(timestamp.toString(QStringLiteral("yyyy")),
-                                        timestamp.toString(QStringLiteral("MM")))));
 }
 
 QString Backend::defaultSaveDirectoryPath() {
@@ -688,44 +686,24 @@ QObject *Backend::folderManagerObject() const {
     return m_folderManager;
 }
 
-QObject *Backend::journalServiceObject() const {
-    return m_journalService;
+QObject *Backend::updateManagerObject() const {
+    return m_updateManager;
 }
 
-QVariantMap Backend::currentFrontMatterSummary() const {
-    return JournalService::parseFrontMatterSummary(m_text);
-}
-
-void Backend::refreshJournalPlaces() {
-    if (!m_journalService)
+void Backend::setAutoUpdateCheckEnabled(bool enabled) {
+    if (m_autoUpdateCheckEnabled == enabled)
         return;
-    QString repoRoot;
-    if (!m_filePath.isEmpty())
-        repoRoot = FolderManager::findEnclosingGitRepo(m_filePath);
-    if (repoRoot.isEmpty() && m_folderManager && m_folderManager->hasGitRepo())
-        repoRoot = m_folderManager->gitRepoRoot();
-    if (repoRoot.isEmpty() && m_folderManager && m_folderManager->hasFolder())
-        repoRoot = m_folderManager->rootPath();
-    m_journalService->loadPlacesForRepo(repoRoot);
+    m_autoUpdateCheckEnabled = enabled;
+    emit settingsChanged();
+    saveSettings();
 }
 
-void Backend::applyJournalMetadata(const QVariantMap &meta) {
-    const QString updated = JournalService::upsertFrontMatter(m_text, meta);
-    if (updated == m_text)
+void Backend::setLoadDemoOnStartup(bool enabled) {
+    if (m_loadDemoOnStartup == enabled)
         return;
-    m_text = updated;
-    emit textChanged();
-    emit documentReplaced();
-    recomputeStats();
-    recomputePreview();
-    if (modified() != m_lastModified) {
-        m_lastModified = modified();
-        emit modifiedChanged();
-    }
-    scheduleAutosave();
-    if (m_proofreader)
-        m_proofreader->scheduleCheck(m_text);
-    setStatus(tr("Updated entry metadata"));
+    m_loadDemoOnStartup = enabled;
+    emit settingsChanged();
+    saveSettings();
 }
 
 void Backend::setLeftNavVisible(bool visible) {
@@ -761,7 +739,6 @@ bool Backend::openFolderPath(const QString &path) {
     m_leftNavVisible = true;
     emit leftNavChanged();
     saveSettings();
-    refreshJournalPlaces();
     return true;
 }
 
@@ -1503,11 +1480,7 @@ bool Backend::updateTextFromPreviewDocument(QObject *quickTextDocument) {
         return false;
 
     const QString baseDir = m_filePath.isEmpty() ? QString() : QFileInfo(m_filePath).absolutePath();
-    QString existingFm;
-    const bool hadFm = JournalService::splitFrontMatter(m_text, &existingFm, nullptr);
-    QString md = MarkdownRenderer::documentToMarkdown(qtd->textDocument(), baseDir, m_palette);
-    if (hadFm)
-        md = QStringLiteral("---\n") + existingFm + QStringLiteral("\n---\n\n") + md;
+    const QString md = MarkdownRenderer::documentToMarkdown(qtd->textDocument(), baseDir, m_palette);
     if (md == m_text)
         return false;
 
@@ -1725,81 +1698,6 @@ void Backend::newDocument() {
     setStatus(tr("New holotape initialized"));
 }
 
-bool Backend::createNewJournalEntry() {
-    QString baseDir;
-    if (m_folderManager && m_folderManager->hasGitRepo()) {
-        baseDir = m_folderManager->gitRepoRoot();
-    } else if (!m_filePath.isEmpty()) {
-        const QString repoRoot = FolderManager::findEnclosingGitRepo(m_filePath);
-        baseDir = !repoRoot.isEmpty() ? repoRoot : QFileInfo(m_filePath).absolutePath();
-    } else if (m_folderManager && m_folderManager->hasFolder()) {
-        baseDir = m_folderManager->rootPath();
-    } else {
-        baseDir = m_defaultSaveDir.isEmpty() ? defaultSaveDirectoryPath() : m_defaultSaveDir;
-    }
-
-    const QDateTime now = QDateTime::currentDateTime();
-    const QString targetDirPath = journalEntryDirectory(baseDir, now);
-    QDir targetDir(targetDirPath);
-    if (!targetDir.exists() && !targetDir.mkpath(QStringLiteral("."))) {
-        setStatus(tr("Could not create folder: %1").arg(targetDirPath), true);
-        return false;
-    }
-
-    const QString baseName = journalEntryFileName(now);
-    const QString stem = baseName.left(baseName.size() - 3);
-    QString fileName = baseName;
-    QString absPath = targetDir.filePath(fileName);
-    int suffix = 2;
-    while (QFileInfo::exists(absPath)) {
-        fileName = QStringLiteral("%1-%2.md").arg(stem).arg(suffix++);
-        absPath = targetDir.filePath(fileName);
-    }
-
-    // Build SCHEMA.md-compliant YAML frontmatter with saved default place and
-    // offline moon phase, then fetch Open-Meteo weather asynchronously.
-    m_journalService->loadPlacesForRepo(baseDir);
-    m_journalService->refreshMoon(now);
-    const QVariantMap defaultLoc = m_journalService->defaultSavedPlace();
-    QVariantMap meta{
-        {QStringLiteral("id"), QFileInfo(fileName).completeBaseName()},
-        {QStringLiteral("created"), now.toString(Qt::ISODate)},
-        {QStringLiteral("timezone"), JournalService::defaultTimezoneName()},
-        {QStringLiteral("tags"), QStringList{}},
-        {QStringLiteral("moon"), m_journalService->currentMoon()},
-        {QStringLiteral("entry_source"), QStringLiteral("app")},
-    };
-    if (!defaultLoc.isEmpty())
-        meta.insert(QStringLiteral("location"), defaultLoc);
-    const QString initialContent = JournalService::buildFrontMatter(meta) + QStringLiteral("\n\n");
-    QSaveFile file(absPath);
-    file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly)) {
-        setStatus(tr("Could not save %1: %2").arg(fileName, file.errorString()), true);
-        return false;
-    }
-    const QByteArray bytes = initialContent.toUtf8();
-    if (file.write(bytes) != bytes.size() || !file.commit()) {
-        setStatus(tr("Could not save %1: %2").arg(fileName, file.errorString()), true);
-        return false;
-    }
-
-    if (!openPath(absPath))
-        return false;
-    if (m_folderManager && m_folderManager->hasFolder()) {
-        m_folderManager->refresh();
-        m_folderManager->setActiveFilePath(absPath);
-    }
-    // Kick off non-blocking Open-Meteo weather fetch when we have coordinates.
-    if (!defaultLoc.isEmpty()) {
-        m_pendingWeatherEntryPath = m_filePath;
-        m_journalService->setManualLocation(defaultLoc);
-        m_journalService->fetchWeatherForCurrentLocation();
-    }
-    setStatus(tr("Created journal entry: %1").arg(fileName));
-    return true;
-}
-
 void Backend::loadSampleDocument() {
     m_autosaveTimer.stop();
     m_filePath.clear();
@@ -1863,7 +1761,6 @@ bool Backend::openPath(const QString &path) {
         m_proofreader->checkNow(m_text);
     if (m_folderManager)
         m_folderManager->setActiveFilePath(m_filePath);
-    refreshJournalPlaces();
     setStatus(tr("Loaded %1").arg(fileName()));
     return true;
 }
@@ -2208,6 +2105,7 @@ void Backend::loadSettings() {
         rawSpeed /= 100.0;
     m_scrollSpeed = qBound(0.5, std::round(rawSpeed * 10.0) / 10.0, 5.0);
     m_reducedMotion = settings.value(QStringLiteral("reducedMotion"), false).toBool();
+    m_loadDemoOnStartup = settings.value(QStringLiteral("loadDemoOnStartup"), true).toBool();
     m_windowWidth = qMax(720, settings.value(QStringLiteral("windowWidth"), 1180).toInt());
     m_windowHeight = qMax(460, settings.value(QStringLiteral("windowHeight"), 760).toInt());
     m_splitRatio = qBound(0.25, settings.value(QStringLiteral("splitRatio"), 0.5).toDouble(), 0.75);
@@ -2218,6 +2116,7 @@ void Backend::loadSettings() {
         settings.value(QStringLiteral("defaultSaveDir"), defaultSaveDirectoryPath()).toString());
     m_leftNavVisible = settings.value(QStringLiteral("leftNavVisible"), false).toBool();
     m_leftNavWidth = qBound(180, settings.value(QStringLiteral("leftNavWidth"), 248).toInt(), 420);
+    m_autoUpdateCheckEnabled = settings.value(QStringLiteral("autoUpdateCheckEnabled"), true).toBool();
     const QString savedFolder = settings.value(QStringLiteral("workspaceFolder")).toString();
     if (!savedFolder.isEmpty() && QDir(savedFolder).exists())
         m_folderManager->openFolder(savedFolder);
@@ -2235,6 +2134,7 @@ void Backend::saveSettings() {
     settings.setValue(QStringLiteral("scrollSync"), m_scrollSyncEnabled);
     settings.setValue(QStringLiteral("scrollSpeed"), m_scrollSpeed);
     settings.setValue(QStringLiteral("reducedMotion"), m_reducedMotion);
+    settings.setValue(QStringLiteral("loadDemoOnStartup"), m_loadDemoOnStartup);
     settings.setValue(QStringLiteral("windowWidth"), m_windowWidth);
     settings.setValue(QStringLiteral("windowHeight"), m_windowHeight);
     settings.setValue(QStringLiteral("splitRatio"), m_splitRatio);
@@ -2244,6 +2144,7 @@ void Backend::saveSettings() {
     settings.setValue(QStringLiteral("defaultSaveDir"), m_defaultSaveDir);
     settings.setValue(QStringLiteral("leftNavVisible"), m_leftNavVisible);
     settings.setValue(QStringLiteral("leftNavWidth"), m_leftNavWidth);
+    settings.setValue(QStringLiteral("autoUpdateCheckEnabled"), m_autoUpdateCheckEnabled);
     settings.setValue(QStringLiteral("workspaceFolder"), m_folderManager ? m_folderManager->rootPath() : QString());
     settings.setValue(QStringLiteral("spellCheckEnabled"), m_spellCheckEnabled);
     settings.setValue(QStringLiteral("grammarCheckEnabled"), m_grammarCheckEnabled);

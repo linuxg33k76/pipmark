@@ -13,8 +13,8 @@ A Fallout Pip-Boy styled Markdown text editor with a live split view and a right
 - **Autosave & Settings**: Automatic debounced saving for open files with a customizable delay in seconds (defaults to 5s), plus adjustable scroll speed (`0.5x–5.0x`, default `1.5x`), configurable in System Settings (`Ctrl+,`) or from the `AUTO:5S` footer toggle.
 - **Spell Check, Grammar Check & User Dictionary**: Markdown-aware proofreading (skips code blocks, inline code, URLs, and link targets) using async Hunspell spell checking plus instant grammar rules (repeated words, `a`/`an` mismatch, sentence capitalization, lowercase `i`, spacing/punctuation, and common confusion pairs). Right-click flagged words for quick-fix suggestions, **Ignore**, or **+ Dictionary**; inspect everything in the Proofread Panel (`Ctrl+Shift+G`) and manage saved custom words in the User Dictionary (`Ctrl+Shift+D`).
 - **Safe File Handling & Default Save Folder**: Native `xdg-desktop-portal` Open/Save dialogs defaulting to `~/PipMark3000` (user-definable via path input or folder browser in System Settings `Ctrl+,`), atomic saves via `QSaveFile`, raw-text preservation, and unsaved-changes confirmation.
-- **Folder Workspace Left Nav & Git Sync**: Open any folder (`Ctrl+Shift+O`) into a collapsible, resizable left navigation tree (`Ctrl+Shift+E`) that hides dotfiles, flags nested git repositories (such as `~/Journals/private-journal-2027`), and provides async **Git Pull** (`--ff-only`) and **Git Push** (with a commit-message dialog when uncommitted changes exist).
-- **Journal Metadata (Location, Weather & Moon Phase)**: Create new entries under `entries/YYYY/MM/YYYY-MM-DD-HHMMss.md` (`+ NEW ENTRY` / `Ctrl+Shift+J`) with SCHEMA.md-compliant YAML frontmatter, saved places from `places.json`, Nominatim place search, optional IP detection, Open-Meteo current weather (no API key), and offline astronomical moon phase & illumination (`Ctrl+Shift+W`). Preview renders a Pip-Boy telemetry card while preserving frontmatter verbatim across Editable Preview edits.
+- **Folder Workspace Left Nav & Git Sync**: Open any folder (`Ctrl+Shift+O`) into a collapsible, resizable left navigation tree (`Ctrl+Shift+E`) that hides dotfiles, flags nested git repositories, and provides async **Git Pull** (`--ff-only`) and **Git Push** (with a commit-message dialog when uncommitted changes exist).
+- **Auto-Updater**: Checks your linked PipMark git checkout for updates in the background on startup (configurable in System Settings `Ctrl+,`), refuses to overwrite uncommitted local changes, and installs updates asynchronously (`git pull --ff-only`, build, and install) with a one-click guarded restart.
 - **Find Bar**: Case-sensitive/insensitive search with live match count and next/previous wrapping.
 - **Localized**: Follows the Omarchy language live (English and Danish included, RTL mirroring supported).
 
@@ -26,8 +26,6 @@ A Fallout Pip-Boy styled Markdown text editor with a live split view and a right
 | `Ctrl+Shift+M` | Open Markdown icon menu at cursor |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Edit / Split / Preview view |
 | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` | New / Open / Save file |
-| `Ctrl+Shift+J` | Create new journal entry (`entries/YYYY/MM/YYYY-MM-DD-HHMMss.md`) |
-| `Ctrl+Shift+W` | Open Location, Weather & Moon metadata dialog |
 | `Ctrl+Shift+O` | Open folder in left nav |
 | `Ctrl+Shift+E` | Toggle (collapse/expand) left nav drawer |
 | `Ctrl+Shift+S` | Save file as… |
@@ -48,6 +46,23 @@ A Fallout Pip-Boy styled Markdown text editor with a live split view and a right
 | `Ctrl+Q` | Quit |
 
 Double-click the split divider to reset it to 50/50.
+
+## Install (Easy Setup + Desktop Icon)
+
+```sh
+./install.sh
+```
+
+This checks required build tools, compiles a Release build, runs the offscreen test suite, installs `pipmark`, its `.desktop` launcher entry, and SVG icon to `~/.local`, refreshes desktop/icon caches, and links the git checkout for the in-app auto-updater.
+
+Common options:
+
+```sh
+./install.sh --prefix /usr/local   # install to a custom prefix
+./install.sh --skip-tests          # faster install without running tests
+./install.sh --no-desktop          # install binary only
+./install.sh --uninstall           # remove installed files
+```
 
 ## Build & Test
 

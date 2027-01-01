@@ -13,10 +13,10 @@
 
 class FilePicker;
 class FolderManager;
-class JournalService;
 class MarkdownHighlighter;
 class Proofreader;
 class Theme;
+class UpdateManager;
 
 // Owns document state, atomic file I/O, Pip-Boy phosphor palettes, markdown
 // rendering/highlighting, and smart formatting mutations.
@@ -40,6 +40,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool scrollSyncEnabled READ scrollSyncEnabled WRITE setScrollSyncEnabled NOTIFY settingsChanged)
     Q_PROPERTY(double scrollSpeed READ scrollSpeed WRITE setScrollSpeed NOTIFY settingsChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY settingsChanged)
+    Q_PROPERTY(bool loadDemoOnStartup READ loadDemoOnStartup WRITE setLoadDemoOnStartup NOTIFY settingsChanged)
     Q_PROPERTY(int windowWidth READ windowWidth WRITE setWindowWidth NOTIFY settingsChanged)
     Q_PROPERTY(int windowHeight READ windowHeight WRITE setWindowHeight NOTIFY settingsChanged)
     Q_PROPERTY(double splitRatio READ splitRatio WRITE setSplitRatio NOTIFY settingsChanged)
@@ -49,7 +50,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString defaultSaveDir READ defaultSaveDir WRITE setDefaultSaveDir NOTIFY settingsChanged)
     Q_PROPERTY(QString defaultSaveDirDisplay READ defaultSaveDirDisplay NOTIFY settingsChanged)
     Q_PROPERTY(QObject *folderManager READ folderManagerObject CONSTANT)
-    Q_PROPERTY(QObject *journalService READ journalServiceObject CONSTANT)
+    Q_PROPERTY(QObject *updateManager READ updateManagerObject CONSTANT)
+    Q_PROPERTY(bool autoUpdateCheckEnabled READ autoUpdateCheckEnabled WRITE setAutoUpdateCheckEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool leftNavVisible READ leftNavVisible WRITE setLeftNavVisible NOTIFY leftNavChanged)
     Q_PROPERTY(int leftNavWidth READ leftNavWidth WRITE setLeftNavWidth NOTIFY leftNavChanged)
     Q_PROPERTY(int previewWidth READ previewWidth WRITE setPreviewWidth NOTIFY settingsChanged)
@@ -102,6 +104,7 @@ public:
     bool scrollSyncEnabled() const { return m_scrollSyncEnabled; }
     double scrollSpeed() const { return m_scrollSpeed; }
     bool reducedMotion() const { return m_reducedMotion; }
+    bool loadDemoOnStartup() const { return m_loadDemoOnStartup; }
     int windowWidth() const { return m_windowWidth; }
     int windowHeight() const { return m_windowHeight; }
     double splitRatio() const { return m_splitRatio; }
@@ -112,8 +115,9 @@ public:
     QString defaultSaveDirDisplay() const;
     FolderManager *folderManager() const { return m_folderManager; }
     QObject *folderManagerObject() const;
-    JournalService *journalService() const { return m_journalService; }
-    QObject *journalServiceObject() const;
+    UpdateManager *updateManager() const { return m_updateManager; }
+    QObject *updateManagerObject() const;
+    bool autoUpdateCheckEnabled() const { return m_autoUpdateCheckEnabled; }
     bool leftNavVisible() const { return m_leftNavVisible; }
     int leftNavWidth() const { return m_leftNavWidth; }
     int previewWidth() const { return m_previewWidth; }
@@ -146,6 +150,7 @@ public:
     void setScrollSyncEnabled(bool enabled);
     void setScrollSpeed(double multiplier);
     void setReducedMotion(bool enabled);
+    void setLoadDemoOnStartup(bool enabled);
     void setWindowWidth(int width);
     void setWindowHeight(int height);
     void setSplitRatio(double ratio);
@@ -158,11 +163,9 @@ public:
     Q_INVOKABLE void resetDefaultSaveDir();
     void setLeftNavVisible(bool visible);
     void setLeftNavWidth(int width);
+    void setAutoUpdateCheckEnabled(bool enabled);
     Q_INVOKABLE void requestOpenFolder();
     Q_INVOKABLE bool openFolderPath(const QString &path);
-    Q_INVOKABLE QVariantMap currentFrontMatterSummary() const;
-    Q_INVOKABLE void applyJournalMetadata(const QVariantMap &meta);
-    Q_INVOKABLE void refreshJournalPlaces();
     Q_INVOKABLE bool isTextFilePath(const QString &path) const;
     Q_INVOKABLE void notifyStatus(const QString &message, bool isError = false);
     void setPreviewWidth(int width);
@@ -218,7 +221,6 @@ public:
     Q_INVOKABLE void zoomReset();
 
     Q_INVOKABLE void newDocument();
-    Q_INVOKABLE bool createNewJournalEntry();
     Q_INVOKABLE void requestOpen();
     Q_INVOKABLE bool openPath(const QString &path);
     Q_INVOKABLE void save();
@@ -243,9 +245,6 @@ public:
     static QString normalizeRawText(const QString &rawText);
     static QString defaultSampleDocument();
     static QString defaultNewFileName(const QDateTime &timestamp = QDateTime::currentDateTime());
-    static QString journalEntryFileName(const QDateTime &timestamp = QDateTime::currentDateTime());
-    static QString journalEntryDirectory(const QString &baseDir,
-                                         const QDateTime &timestamp = QDateTime::currentDateTime());
     static QString defaultSaveDirectoryPath();
     static QString expandDirectoryPath(const QString &rawPath);
     static PipPalette paletteForId(const QString &id, const Theme *theme);
@@ -291,8 +290,7 @@ private:
     FilePicker *m_filePicker = nullptr;
     Proofreader *m_proofreader = nullptr;
     FolderManager *m_folderManager = nullptr;
-    JournalService *m_journalService = nullptr;
-    QString m_pendingWeatherEntryPath;
+    UpdateManager *m_updateManager = nullptr;
     bool m_persistSettings = true;
     enum class FolderPickerPurpose { DefaultSaveDir, WorkspaceFolder, AssetsFolder };
     FolderPickerPurpose m_folderPickerPurpose = FolderPickerPurpose::DefaultSaveDir;
@@ -321,6 +319,7 @@ private:
     bool m_scrollSyncEnabled = true;
     double m_scrollSpeed = 1.5;
     bool m_reducedMotion = false;
+    bool m_loadDemoOnStartup = true;
     int m_windowWidth = 1180;
     int m_windowHeight = 760;
     double m_splitRatio = 0.5;
@@ -330,6 +329,7 @@ private:
     QString m_defaultSaveDir;
     bool m_leftNavVisible = false;
     int m_leftNavWidth = 248;
+    bool m_autoUpdateCheckEnabled = true;
     bool m_autosavePaused = false;
     int m_previewWidth = 520;
     bool m_spellCheckEnabled = true;

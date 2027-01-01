@@ -229,11 +229,6 @@ ApplicationWindow {
         if (actionName === "new") {
             backend.newDocument()
             editor.forceActiveFocus()
-        } else if (actionName === "new_journal") {
-            if (backend.createNewJournalEntry()) {
-                editor.forceActiveFocus()
-                editor.cursorPosition = editor.length
-            }
         } else if (actionName === "open") {
             backend.requestOpen()
         } else if (actionName.indexOf("open_path:") === 0) {
@@ -242,6 +237,8 @@ ApplicationWindow {
             editor.forceActiveFocus()
         } else if (actionName === "quit") {
             Qt.quit()
+        } else if (actionName === "restart") {
+            backend.updateManager.restartApplication()
         }
     }
 
@@ -446,8 +443,6 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+E"; onActivated: backend.leftNavVisible = !backend.leftNavVisible }
     Shortcut { sequence: "Ctrl+Shift+O"; onActivated: backend.requestOpenFolder() }
     Shortcut { sequence: "Ctrl+N"; onActivated: win.requestGuardedAction("new") }
-    Shortcut { sequence: "Ctrl+Shift+J"; onActivated: win.requestGuardedAction("new_journal") }
-    Shortcut { sequence: "Ctrl+Shift+W"; onActivated: journalMetaDialog.opened ? journalMetaDialog.close() : journalMetaDialog.open() }
     Shortcut { sequence: "Ctrl+O"; onActivated: win.requestGuardedAction("open") }
     Shortcut { sequence: "Ctrl+S"; onActivated: backend.save() }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: backend.saveAs() }
@@ -455,7 +450,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+F"; onActivated: win.openFind() }
     Shortcut { sequence: "F3"; enabled: win.findOpen; onActivated: win.runFindNext() }
     Shortcut { sequence: "Shift+F3"; enabled: win.findOpen; onActivated: win.runFindPrev() }
-    Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !settingsDialog.opened && !dictionaryDialog.opened && !unsavedDialog.opened && !gitCommitDialog.opened && !assetsDirDialog.opened && !journalMetaDialog.opened; onActivated: win.closeFind() }
+    Shortcut { sequence: "Escape"; enabled: win.findOpen && !contextMenu.opened && !helpDialog.opened && !settingsDialog.opened && !dictionaryDialog.opened && !unsavedDialog.opened && !gitCommitDialog.opened && !assetsDirDialog.opened; onActivated: win.closeFind() }
 
     Shortcut { sequence: "Ctrl+1"; onActivated: { backend.viewMode = 0; win.activePane = "edit"; editor.forceActiveFocus() } }
     Shortcut { sequence: "Ctrl+2"; onActivated: backend.viewMode = 1 }
@@ -700,33 +695,6 @@ ApplicationWindow {
                             }
 
                             PipButton {
-                                objectName: "newJournalButton"
-                                iconName: "journal"
-                                toolTipText: qsTr("New journal entry (Ctrl+Shift+J)")
-                                fgColor: p.accent
-                                activeBg: p.accent
-                                activeFg: p.accentFg
-                                borderColor: p.accent
-                                cornerRadius: theme.radius
-                                fontFamily: win.monoFont
-                                onClicked: win.requestGuardedAction("new_journal")
-                            }
-
-                            PipButton {
-                                objectName: "journalMetaButton"
-                                iconName: "weather"
-                                active: journalMetaDialog.opened
-                                toolTipText: qsTr("Location, weather & moon (Ctrl+Shift+W)")
-                                fgColor: p.fg
-                                activeBg: p.fg
-                                activeFg: p.screenBg
-                                borderColor: p.border
-                                cornerRadius: theme.radius
-                                fontFamily: win.monoFont
-                                onClicked: journalMetaDialog.open()
-                            }
-
-                            PipButton {
                                 iconName: "open"
                                 toolTipText: qsTr("Open file (Ctrl+O)")
                                 fgColor: p.fg
@@ -959,8 +927,6 @@ ApplicationWindow {
                                 return
                             win.requestGuardedAction("open_path:" + filePath)
                         }
-                        onNewJournalEntryRequested: win.requestGuardedAction("new_journal")
-                        onJournalMetaRequested: journalMetaDialog.open()
                         onGitPushRequested: win.requestGitPush()
                         onCollapseRequested: backend.leftNavVisible = false
                     }
@@ -1987,6 +1953,49 @@ ApplicationWindow {
                             spacing: 6
 
                             Rectangle {
+                                visible: backend.updateManager.updateAvailable || backend.updateManager.restartRequired
+                                Layout.preferredWidth: updateFooterText.implicitWidth + 8
+                                Layout.preferredHeight: 24
+                                color: updateFooterMouse.containsMouse ? p.codeBg : "transparent"
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Open update settings")
+
+                                Text {
+                                    id: updateFooterText
+                                    objectName: "updateFooterLabel"
+                                    anchors.centerIn: parent
+                                    text: backend.updateManager.restartRequired
+                                          ? qsTr("RESTART")
+                                          : qsTr("UPD:%1").arg(backend.updateManager.commitsBehind)
+                                    color: p.accent
+                                    font.family: win.monoFont
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
+
+                                MouseArea {
+                                    id: updateFooterMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (backend.updateManager.restartRequired)
+                                            win.requestGuardedAction("restart")
+                                        else
+                                            settingsDialog.open()
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: backend.updateManager.updateAvailable || backend.updateManager.restartRequired
+                                text: "|"
+                                color: p.border
+                                font.family: win.monoFont
+                                font.pixelSize: 10
+                            }
+
+                            Rectangle {
                                 Layout.preferredWidth: proofFooterText.implicitWidth + 8
                                 Layout.preferredHeight: 24
                                 color: proofFooterMouse.containsMouse ? p.codeBg : "transparent"
@@ -2225,6 +2234,7 @@ ApplicationWindow {
         cornerRadius: theme.radius
         rightToLeft: win.rightToLeft
         onOpenDictionaryRequested: dictionaryDialog.open()
+        onRestartRequested: win.requestGuardedAction("restart")
     }
 
     // === USER DICTIONARY MANAGER ===
@@ -2272,15 +2282,6 @@ ApplicationWindow {
                 win.insertEditorMarkdownAt(win.pendingImagePos, win.pendingImagePos, res.markdown)
         }
         onCancelled: backend.clearPendingImage()
-    }
-
-    // === JOURNAL METADATA (LOCATION / WEATHER / MOON) ===
-    PipJournalMetaDialog {
-        id: journalMetaDialog
-        themeColors: win.p
-        fontFamily: win.monoFont
-        cornerRadius: theme.radius
-        rightToLeft: win.rightToLeft
     }
 
     // === UNSAVED CHANGES GUARD ===

@@ -15,6 +15,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QTextDocument>
 #include <QWheelEvent>
@@ -23,11 +24,11 @@
 #include "backend.h"
 #include "filepicker.h"
 #include "foldermanager.h"
-#include "journalservice.h"
 #include "markdownrenderer.h"
 #include "proofreader.h"
 #include "theme.h"
 #include "translator.h"
+#include "updatemanager.h"
 
 namespace {
 
@@ -1722,229 +1723,100 @@ private slots:
         QCoreApplication::removeTranslator(&translator);
     }
 
-    void createNewJournalEntryUsesEntriesYearMonthAndHyphenTimestamp() {
-        const QDateTime fixed(QDate(2026, 12, 31), QTime(10, 56, 42));
-        QCOMPARE(Backend::journalEntryFileName(fixed), QString("2026-12-31-105642.md"));
-        QCOMPARE(Backend::journalEntryDirectory("/tmp/j", fixed), QString("/tmp/j/entries/2026/12"));
-
+    void updateManagerDetectsUpdatesGuardsDirtyAndPulls() {
         QTemporaryDir dir;
-        const QString root = dir.filePath("Journals");
-        const QString repo = root + "/private-journal-2027";
-        QVERIFY(QDir().mkpath(repo));
-        QVERIFY(QProcess::execute("git", {"init", "-b", "main", repo}) == 0);
+        const QString bare = dir.filePath("remote.git");
+        const QString cloneA = dir.filePath("pipmark-a");
+        const QString cloneB = dir.filePath("pipmark-b");
+        const QString prefix = dir.filePath("prefix");
+        QVERIFY(QProcess::execute("git", {"init", "--bare", "-b", "main", bare}) == 0);
+        QVERIFY(QProcess::execute("git", {"clone", bare, cloneA}) == 0);
 
-        Backend backend(nullptr, nullptr, false);
-        QVERIFY(backend.openFolderPath(root));
-        QVERIFY(backend.createNewJournalEntry());
+        auto runGit = [](const QString &cwd, const QStringList &args) {
+            QProcess p;
+            p.setWorkingDirectory(cwd);
+            p.start("git", args);
+            return p.waitForFinished(5000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
+        };
 
-        const QString created = backend.filePath();
-        const QString expectedPrefix = QDir::cleanPath(
-            repo + "/entries/" + QDateTime::currentDateTime().toString("yyyy/MM/"));
-        QVERIFY2(created.startsWith(expectedPrefix), qPrintable(created));
-        static const QRegularExpression nameRe("^\\d{4}-\\d{2}-\\d{2}-\\d{6}(-\\d+)?\\.md$");
-        QVERIFY2(nameRe.match(QFileInfo(created).fileName()).hasMatch(), qPrintable(created));
-        QVERIFY(QFileInfo::exists(created));
-        QVERIFY(backend.statusMessage().contains("Created journal entry:"));
+        QVERIFY(QDir().mkpath(cloneA + "/src"));
+        QVERIFY(write(cloneA + "/CMakeLists.txt", "# fake cmake\n"));
+        QVERIFY(write(cloneA + "/src/backend.h", "// fake header\n"));
+        QVERIFY(runGit(cloneA, {"config", "user.email", "test@example.com"}));
+        QVERIFY(runGit(cloneA, {"config", "user.name", "Test User"}));
+        QVERIFY(runGit(cloneA, {"add", "-A"}));
+        QVERIFY(runGit(cloneA, {"commit", "-m", "initial"}));
+        QVERIFY(runGit(cloneA, {"push", "-u", "origin", "main"}));
 
-        // Verify button exists in both Left Nav and Top Bar inside QML.
-        Translator translator(dir.path() + "/language");
-        QCoreApplication::installTranslator(&translator);
-        Theme theme(dir.path());
-        auto *proof = new Proofreader(dir.filePath("dict.txt"));
-        auto *picker = new FakeFilePicker;
-        Backend uiBackend(&theme, picker, false, nullptr, proof);
-        picker->setParent(&uiBackend);
-        proof->setParent(&uiBackend);
-        QVERIFY(uiBackend.openFolderPath(root));
+        QVERIFY(QProcess::execute("git", {"clone", bare, cloneB}) == 0);
+        QVERIFY(runGit(cloneB, {"config", "user.email", "test@example.com"}));
+        QVERIFY(runGit(cloneB, {"config", "user.name", "Test User"}));
 
-        QQmlApplicationEngine engine;
-        QStringList warnings;
-        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
-            for (const auto &error : errors)
-                warnings << error.toString();
-        });
-        engine.rootContext()->setContextProperty("translator", &translator);
-        engine.rootContext()->setContextProperty("theme", &theme);
-        engine.rootContext()->setContextProperty("backend", &uiBackend);
-        engine.load(QUrl("qrc:/Main.qml"));
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        QVERIFY(window);
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-        window->requestActivate();
-        QVERIFY(QTest::qWaitForWindowActive(window));
+        UpdateManager updater(cloneA, prefix);
+        updater.setSkipBuildForTesting(true);
+        QVERIFY(updater.available());
+        QVERIFY(!updater.updateAvailable());
+        QCOMPARE(updater.branch(), QString("main"));
+        QVERIFY(!UpdateManager::isWritablePrefix(QStringLiteral("/usr")));
 
-        auto *topBtn = item(window->contentItem(), "newJournalButton");
-        auto *navBtn = item(window->contentItem(), "navNewEntryButton");
-        QVERIFY(topBtn && topBtn->height() >= 24.0);
-        QVERIFY(navBtn && navBtn->height() >= 24.0);
+        // Up to date check.
+        updater.checkForUpdates(false);
+        QTRY_VERIFY(!updater.checking());
+        QCOMPARE(updater.commitsBehind(), 0);
+        QVERIFY(!updater.updateAvailable());
 
-        const QPoint pt = navBtn->mapToScene(QPointF(navBtn->width() / 2, navBtn->height() / 2)).toPoint();
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, pt);
-        QTRY_VERIFY2(nameRe.match(QFileInfo(uiBackend.filePath()).fileName()).hasMatch(),
-                     qPrintable(uiBackend.filePath()));
-        QVERIFY(uiBackend.filePath().contains("/private-journal-2027/entries/"));
-        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
-        QCoreApplication::removeTranslator(&translator);
+        // Push a new commit from peer cloneB.
+        QVERIFY(write(cloneB + "/src/backend.h", "// updated header\n"));
+        QVERIFY(runGit(cloneB, {"add", "-A"}));
+        QVERIFY(runGit(cloneB, {"commit", "-m", "Add shiny feature"}));
+        QVERIFY(runGit(cloneB, {"push", "origin", "main"}));
+
+        // Dirty cloneA should detect the update AND refuse to apply it.
+        QVERIFY(write(cloneA + "/CMakeLists.txt", "# local dirty edit\n"));
+        updater.checkForUpdates(false);
+        QTRY_VERIFY(!updater.checking());
+        QCOMPARE(updater.commitsBehind(), 1);
+        QVERIFY(updater.updateAvailable());
+        QVERIFY(updater.repoDirty());
+        QVERIFY(!updater.canApplyUpdate());
+        QVERIFY(updater.latestSummary().contains("Add shiny feature"));
+
+        // Restore clean working tree, re-check, and pull update.
+        QVERIFY(runGit(cloneA, {"checkout", "--", "CMakeLists.txt"}));
+        updater.checkForUpdates(false);
+        QTRY_VERIFY(!updater.checking());
+        QVERIFY(!updater.repoDirty());
+        QVERIFY(updater.canApplyUpdate());
+
+        QSignalSpy appliedSpy(&updater, &UpdateManager::updateApplied);
+        updater.applyUpdate();
+        QTRY_VERIFY(appliedSpy.count() == 1);
+        QVERIFY(updater.restartRequired());
+        QCOMPARE(updater.commitsBehind(), 0);
     }
 
-    void journalServiceMoonWeatherLocationAndFrontMatterWork() {
-        // Astronomical moon phase check: reference new moon -> New moon (0%), +14.765d -> Full moon (~100%).
-        const QDateTime newMoon(QDate(2000, 1, 6), QTime(18, 14, 0), QTimeZone::utc());
-        const auto nm = JournalService::calculateMoonPhase(newMoon);
-        QCOMPARE(nm.phase, QString("New moon"));
-        QVERIFY(nm.illuminationPct <= 2);
-
-        const auto fm = JournalService::calculateMoonPhase(newMoon.addSecs(static_cast<qint64>(14.765 * 86400)));
-        QCOMPARE(fm.phase, QString("Full moon"));
-        QVERIFY(fm.illuminationPct >= 98);
-
-        // Dec 31, 2026 ~11:00 MST (18:00 UTC) should be Last quarter ~48-55%.
-        const QDateTime dec31(QDate(2026, 12, 31), QTime(18, 0, 0), QTimeZone::utc());
-        const auto lq = JournalService::calculateMoonPhase(dec31);
-        QCOMPARE(lq.phase, QString("Last quarter"));
-        QVERIFY(lq.illuminationPct >= 40 && lq.illuminationPct <= 60);
-
-        // Open-Meteo response parsing.
-        const QByteArray wxJson = R"({
-            "current": {
-                "temperature_2m": 46.3,
-                "apparent_temperature": 37.9,
-                "relative_humidity_2m": 64,
-                "weather_code": 3,
-                "wind_speed_10m": 11.9,
-                "wind_direction_10m": 292
-            }
-        })";
-        const QVariantMap wx = JournalService::parseOpenMeteoCurrent(wxJson);
-        QCOMPARE(wx.value("temperature_f").toDouble(), 46.3);
-        QCOMPARE(wx.value("feels_like_f").toDouble(), 37.9);
-        QCOMPARE(wx.value("conditions").toString(), QString("Overcast"));
-        QCOMPARE(wx.value("wmo_code").toInt(), 3);
-        QCOMPARE(wx.value("humidity_pct").toInt(), 64);
-        QCOMPARE(wx.value("wind_mph").toDouble(), 11.9);
-        QCOMPARE(wx.value("wind_direction_deg").toInt(), 292);
-        QCOMPARE(wx.value("weather_provider").toString(), QString("open-meteo"));
-
-        // Nominatim search parsing.
-        const QByteArray nomJson = R"([{
-            "name": "Best Western",
-            "display_name": "Best Western, Sheridan, WY, USA",
-            "lat": "44.7972",
-            "lon": "-106.9562",
-            "address": {"city": "Sheridan", "state": "Wyoming", "country": "United States", "postcode": "82801"}
-        }])";
-        const QVariantMap loc = JournalService::parseNominatimSearch(nomJson, "Best Western Sheridan");
-        QCOMPARE(loc.value("name").toString(), QString("Best Western"));
-        QCOMPARE(loc.value("city").toString(), QString("Sheridan"));
-        QCOMPARE(loc.value("postcode").toString(), QString("82801"));
-        QCOMPARE(loc.value("location_source").toString(), QString("named"));
-
-        // Saved places.json matching.
-        const QByteArray placesJson = R"({
-            "home": {
-                "name": "Home",
-                "aliases": ["home", "at home"],
-                "address": "100 Main St, Sample, MT 59001, United States",
-                "city": "Sample",
-                "region": "Montana",
-                "country": "United States",
-                "postcode": "59001",
-                "latitude": 46.27,
-                "longitude": -106.67
-            }
-        })";
+    void loadDemoOnStartupSettingStartsBlankWhenDisabled() {
         QTemporaryDir dir;
-        QVERIFY(write(dir.filePath("places.json"), placesJson));
-        JournalService js;
-        js.loadPlacesForRepo(dir.path());
-        QCOMPARE(js.savedPlaces().size(), 1);
-        QVERIFY(js.selectSavedPlace("at home"));
-        QCOMPARE(js.currentLocation().value("name").toString(), QString("Home"));
-        QCOMPARE(js.currentLocation().value("location_source").toString(), QString("saved"));
+        const auto oldFormat = QSettings::defaultFormat();
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
 
-        // YAML frontmatter build, upsert, preserve media, and Preview telemetry card rendering.
-        const QString raw =
-            "---\n"
-            "id: 2026-12-31-1100\n"
-            "created: 2026-12-31T11:00:00-07:00\n"
-            "timezone: America/Denver\n"
-            "tags:\n"
-            "  - pilot\n"
-            "media:\n"
-            "  - url: https://example.com/clip.mp4\n"
-            "    type: video\n"
-            "entry_source: app\n"
-            "---\n\n"
-            "Body paragraph stays intact.\n";
-        const QString updated = JournalService::upsertFrontMatter(raw, {
-            {"title", "Telemetry test"},
-            {"location", js.currentLocation()},
-            {"weather", wx},
-            {"moon", JournalService::moonInfoToMap(lq)},
-        });
-        QVERIFY(updated.contains("title: Telemetry test"));
-        QVERIFY(updated.contains("postcode: \"59001\""));
-        QVERIFY(updated.contains("weather_provider: open-meteo"));
-        QVERIFY(updated.contains("phase: Last quarter"));
-        QVERIFY(updated.contains("https://example.com/clip.mp4"));
-        QVERIFY(updated.contains("Body paragraph stays intact."));
+        {
+            Backend b(nullptr, nullptr, true);
+            b.setAutoUpdateCheckEnabled(false);
+            QVERIFY(b.loadDemoOnStartup());
+            QVERIFY(b.text().contains("VAULT-TEC FIELD LOG"));
+            b.setLoadDemoOnStartup(false);
+            QVERIFY(!b.loadDemoOnStartup());
+        }
+        {
+            Backend b2(nullptr, nullptr, true);
+            QVERIFY(!b2.loadDemoOnStartup());
+            QVERIFY(b2.text().isEmpty());
+            QVERIFY(!b2.modified());
+        }
 
-        const PipPalette p = Backend::paletteForId("green", nullptr);
-        const QString html = MarkdownRenderer::render(updated, p, 14);
-        QVERIFY(html.contains("[ ENTRY // 2026-12-31-1100"));
-        QVERIFY(html.contains("LOC:"));
-        QVERIFY(html.contains("WX:"));
-        QVERIFY(html.contains("MOON:"));
-        QVERIFY(html.contains("Last quarter"));
-
-        // Round-trip Preview body leaves out the telemetry card cleanly.
-        QTextDocument doc;
-        doc.setHtml(html);
-        const QString bodyRt = MarkdownRenderer::documentToMarkdown(&doc, {}, p);
-        QVERIFY(!bodyRt.contains("[ ENTRY //"));
-        QVERIFY(bodyRt.contains("Body paragraph stays intact."));
-
-        // Offscreen UI check: Ctrl+Shift+W opens journal metadata dialog cleanly with zero warnings.
-        Translator translator(dir.path() + "/language");
-        QCoreApplication::installTranslator(&translator);
-        Theme theme(dir.path());
-        auto *proof = new Proofreader(dir.filePath("dict.txt"));
-        auto *picker = new FakeFilePicker;
-        Backend backend(&theme, picker, false, nullptr, proof);
-        picker->setParent(&backend);
-        proof->setParent(&backend);
-        backend.updateTextFromEditor(updated);
-
-        QQmlApplicationEngine engine;
-        QStringList warnings;
-        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
-            for (const auto &error : errors)
-                warnings << error.toString();
-        });
-        engine.rootContext()->setContextProperty("translator", &translator);
-        engine.rootContext()->setContextProperty("theme", &theme);
-        engine.rootContext()->setContextProperty("backend", &backend);
-        engine.load(QUrl("qrc:/Main.qml"));
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        QVERIFY(window);
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-        window->requestActivate();
-        QVERIFY(QTest::qWaitForWindowActive(window));
-
-        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier | Qt::ShiftModifier);
-        auto *dlg = window->findChild<QObject *>("journalMetaDialog");
-        QVERIFY(dlg);
-        QTRY_VERIFY(dlg->property("opened").toBool());
-        auto *dc = dlg->property("contentItem").value<QQuickItem *>();
-        QVERIFY(item(dc, "metaFetchWeatherButton") != nullptr);
-        QVERIFY(item(dc, "metaApplyButton") != nullptr);
-        QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!dlg->property("visible").toBool());
-
-        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
-        QCoreApplication::removeTranslator(&translator);
+        QSettings::setDefaultFormat(oldFormat);
     }
 };
 

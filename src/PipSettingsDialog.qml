@@ -22,6 +22,7 @@ Popup {
     property bool rightToLeft: false
 
     signal openDictionaryRequested()
+    signal restartRequested()
 
     enter: Transition {
         enabled: !backend.reducedMotion
@@ -756,6 +757,182 @@ Popup {
                         fontFamily: root.fontFamily
                         onClicked: backend.reducedMotion = !backend.reducedMotion
                     }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Load demo page on startup")
+                        color: root.themeColors.fg
+                        font.family: root.fontFamily
+                        font.pixelSize: 11
+                        wrapMode: Text.Wrap
+                    }
+
+                    PipButton {
+                        objectName: "loadDemoToggleButton"
+                        text: backend.loadDemoOnStartup ? qsTr("ON") : qsTr("OFF")
+                        active: backend.loadDemoOnStartup
+                        fgColor: root.themeColors.fg
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.borderBright
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: backend.loadDemoOnStartup = !backend.loadDemoOnStartup
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("When off, PipMark launches with a blank document.")
+                    color: root.themeColors.fgDim
+                    font.family: root.fontFamily
+                    font.pixelSize: 10
+                    wrapMode: Text.Wrap
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    color: root.themeColors.border
+                }
+
+                // --- Updates section ---
+                Text {
+                    text: qsTr("UPDATES")
+                    color: root.themeColors.accent
+                    font.family: root.fontFamily
+                    font.pixelSize: 11
+                    font.bold: true
+                    font.letterSpacing: 1.2
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Check for updates on startup")
+                        color: root.themeColors.fg
+                        font.family: root.fontFamily
+                        font.pixelSize: 11
+                        wrapMode: Text.Wrap
+                    }
+
+                    PipButton {
+                        objectName: "autoUpdateToggleButton"
+                        text: backend.autoUpdateCheckEnabled ? qsTr("ON") : qsTr("OFF")
+                        active: backend.autoUpdateCheckEnabled
+                        fgColor: root.themeColors.fg
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.borderBright
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: backend.autoUpdateCheckEnabled = !backend.autoUpdateCheckEnabled
+                    }
+                }
+
+                Text {
+                    objectName: "updateStatusLabel"
+                    Layout.fillWidth: true
+                    text: {
+                        const um = backend.updateManager
+                        let line = um.statusMessage
+                        if (um.available && um.currentCommit !== "")
+                            line = "v" + backend.version + " (" + um.currentCommit + ") — " + line
+                        return line
+                    }
+                    color: backend.updateManager.statusIsError
+                           ? root.themeColors.error
+                           : (backend.updateManager.updateAvailable || backend.updateManager.restartRequired
+                              ? root.themeColors.accent
+                              : root.themeColors.fgDim)
+                    font.family: root.fontFamily
+                    font.pixelSize: 10
+                    wrapMode: Text.Wrap
+                }
+
+                Text {
+                    visible: backend.updateManager.latestSummary !== ""
+                    Layout.fillWidth: true
+                    text: qsTr("Latest: %1").arg(backend.updateManager.latestSummary)
+                    color: root.themeColors.fg
+                    font.family: root.fontFamily
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    PipButton {
+                        objectName: "checkUpdatesButton"
+                        text: backend.updateManager.checking ? qsTr("CHECKING...") : qsTr("CHECK NOW")
+                        enabled: backend.updateManager.available
+                                 && !backend.updateManager.checking
+                                 && !backend.updateManager.updating
+                        fgColor: root.themeColors.fgBright
+                        bgColor: root.themeColors.screenBg
+                        activeBg: root.themeColors.fg
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.borderBright
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: backend.updateManager.checkForUpdates(false)
+                    }
+
+                    PipButton {
+                        objectName: "applyUpdateButton"
+                        visible: backend.updateManager.updateAvailable && !backend.updateManager.restartRequired
+                        text: backend.updateManager.updating ? qsTr("UPDATING...") : qsTr("UPDATE NOW")
+                        enabled: backend.updateManager.canApplyUpdate
+                        fgColor: root.themeColors.accentFg
+                        bgColor: root.themeColors.accent
+                        activeBg: root.themeColors.fgBright
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.accent
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: backend.updateManager.applyUpdate()
+                    }
+
+                    PipButton {
+                        objectName: "restartUpdateButton"
+                        visible: backend.updateManager.restartRequired
+                        text: qsTr("RESTART")
+                        fgColor: root.themeColors.accentFg
+                        bgColor: root.themeColors.accent
+                        activeBg: root.themeColors.fgBright
+                        activeFg: root.themeColors.screenBg
+                        borderColor: root.themeColors.accent
+                        cornerRadius: root.cornerRadius
+                        fontFamily: root.fontFamily
+                        onClicked: {
+                            root.close()
+                            root.restartRequested()
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+                }
+
+                Text {
+                    visible: backend.updateManager.available
+                    Layout.fillWidth: true
+                    text: qsTr("Source: %1").arg(backend.updateManager.sourceDir)
+                    color: root.themeColors.fgDim
+                    font.family: root.fontFamily
+                    font.pixelSize: 10
+                    elide: Text.ElideMiddle
                 }
                 }
                 }
